@@ -1,5 +1,6 @@
 """Server-side ChefCam inference for a seller's Food Safety camera proof."""
 
+import ast
 import io
 import json
 import logging
@@ -25,10 +26,22 @@ from .training import module_progress, seller_kitchen
 router = APIRouter()
 Db = Annotated[Session, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(current_user)]
-MODEL_PATH = Path(__file__).resolve().parents[1] / "models" / "chefcam-gloves-hairnet.pt"
+MODEL_PATH = Path(__file__).resolve().parents[1] / "models" / "chefcam-gloves-hairnet.onnx"
 CONFIDENCE = 0.4
+SIZE = 640
 _model = None
 _model_lock = Lock()
+
+
+def letterbox(image: Image.Image):
+    """Ultralytics' predict-time resize: longest side 640, grey padding to the next multiple of 32."""
+    import numpy
+
+    scale = min(SIZE / image.width, SIZE / image.height)
+    width, height = round(image.width * scale), round(image.height * scale)
+    canvas = Image.new("RGB", (-(-width // 32) * 32, -(-height // 32) * 32), (114, 114, 114))
+    canvas.paste(image.transform((width, height), Image.AFFINE, (image.width / width, 0, 0, 0, image.height / height, 0), Image.BILINEAR), ((canvas.width - width) // 2, (canvas.height - height) // 2))
+    return (numpy.asarray(canvas, dtype=numpy.float32).transpose(2, 0, 1) / 255)[None]
 
 
 def detect(data: bytes) -> list[dict]:
@@ -44,15 +57,17 @@ def detect(data: bytes) -> list[dict]:
     try:
         with _model_lock:
             if _model is None:
-                from ultralytics import YOLO
+                import onnxruntime
 
-                _model = YOLO(str(MODEL_PATH))
+                _model = onnxruntime.InferenceSession(str(MODEL_PATH), providers=["CPUExecutionProvider"])
+                _model.names = ast.literal_eval(_model.get_modelmeta().custom_metadata_map["names"])
                 if set(_model.names.values()) != {"hairnet", "glove"}:
                     raise RuntimeError("ChefCam model classes do not match the expected labels")
-            result = _model.predict(image, conf=CONFIDENCE, verbose=False)[0]
+            output = _model.run(None, {"images": letterbox(image)})[0][0]
             return [
                 {"label": _model.names[int(cls)], "confidence": round(float(conf), 3)}
-                for cls, conf in zip(result.boxes.cls, result.boxes.conf)
+                for *_box, conf, cls in output
+                if conf >= CONFIDENCE
             ]
     except Exception as exc:
         if isinstance(exc, HTTPException):
@@ -137,7 +152,7 @@ async def camera_check(
         return response
     stored = save_file(db, user, paired_evidence(data, second_data), "chefcam-pair.jpg", "image/jpeg", "image")
     evidence = {
-        "model": "chefcam-gloves-hairnet.pt",
+        "model": "chefcam-gloves-hairnet.onnx",
         "confidence_threshold": CONFIDENCE,
         "detections": detections,
         "second_detections": second_detections,
