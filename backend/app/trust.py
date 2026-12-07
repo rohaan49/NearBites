@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from .models import HygieneReport, Kitchen, Order, Review
@@ -37,3 +37,50 @@ def seller_track_record(db: Session, kitchen: Kitchen) -> dict:
         "criteria": "20 delivered orders, 5 reviews, rating at least 4.5, cancellations at most 5%, no open or resolved hygiene reports, current training verification in 90 days",
         "effect": "Review priority context only; no automatic publishing or safety approval",
     }
+
+
+def seller_tiers_for_kitchens(db: Session, kitchens: list[Kitchen]) -> dict[str, str]:
+    """Compute queue tier labels in batches instead of querying each seller."""
+    if not kitchens:
+        return {}
+    since = datetime.now(timezone.utc) - timedelta(days=90)
+    result: dict[str, str] = {}
+    for start in range(0, len(kitchens), 400):
+        batch = kitchens[start:start + 400]
+        ids = [kitchen.id for kitchen in batch]
+        orders = {
+            row.kitchen_id: row for row in db.execute(
+                select(
+                    Order.kitchen_id.label("kitchen_id"),
+                    func.count(Order.id).label("total"),
+                    func.sum(case((Order.status == "delivered", 1), else_=0)).label("delivered"),
+                    func.sum(case((Order.status.in_(["cancelled", "rejected"]), 1), else_=0)).label("cancelled"),
+                ).where(Order.kitchen_id.in_(ids), Order.placed_at >= since).group_by(Order.kitchen_id)
+            )
+        }
+        reports = dict(db.execute(
+            select(HygieneReport.kitchen_id, func.count(HygieneReport.id))
+            .where(HygieneReport.kitchen_id.in_(ids), HygieneReport.created_at >= since,
+                   HygieneReport.status != "dismissed")
+            .group_by(HygieneReport.kitchen_id)
+        ).all())
+        reviews = {
+            row.kitchen_id: row for row in db.execute(
+                select(Review.kitchen_id.label("kitchen_id"), func.count(Review.id).label("total"),
+                       func.avg(Review.rating).label("rating"))
+                .where(Review.kitchen_id.in_(ids), Review.created_at >= since)
+                .group_by(Review.kitchen_id)
+            )
+        }
+        for kitchen in batch:
+            order = orders.get(kitchen.id)
+            review = reviews.get(kitchen.id)
+            total = order.total if order else 0
+            established = (
+                kitchen.training_verified and kitchen.status in {"active", "sample"}
+                and order is not None and order.delivered >= 20
+                and review is not None and review.total >= 5 and round(review.rating, 2) >= 4.5
+                and order.cancelled / total <= 0.05 and reports.get(kitchen.id, 0) == 0
+            )
+            result[kitchen.id] = "established" if established else "standard"
+    return result

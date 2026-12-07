@@ -7,6 +7,7 @@ approved listing and COD order flow, but marks the kitchen and dishes as demo.
 import os
 import secrets
 import shutil
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
@@ -23,6 +24,7 @@ DISHES = [
     ("Daal Chawal · order flow test", "food-daal.jpg", 320, "Lentils and rice. LOCAL CHECKOUT TEST ONLY: no food is prepared or delivered."),
     ("Chicken Karahi · order flow test", "food-karahi.jpg", 650, "Chicken with tomato and spices. LOCAL CHECKOUT TEST ONLY: no food is prepared or delivered."),
 ]
+SURPLUS_NAME = "Extra Daal Chawal · surplus order flow test"
 
 
 def fixed_id(kind: str, key: str) -> str:
@@ -80,8 +82,23 @@ def main() -> None:
                 dish.status = "approved"
                 dish.portions_available = max(dish.portions_available, 5)
                 dish.portions_total = max(dish.portions_total, dish.portions_available)
+        surplus = db.scalar(select(Dish).where(Dish.kitchen_id == kitchen.id, Dish.name == SURPLUS_NAME))
+        daal_image = db.scalar(select(Dish.image_url).where(Dish.kitchen_id == kitchen.id, Dish.name == DISHES[1][0]))
+        now = datetime.now(timezone.utc)
+        if surplus is None:
+            surplus = Dish(id=fixed_id("dish", SURPLUS_NAME), kitchen_id=kitchen.id,
+                           name=SURPLUS_NAME, price_pkr=280, portion_size="regular",
+                           description="FICTIONAL SURPLUS CHECKOUT TEST. No food is prepared or delivered.",
+                           image_url=daal_image, portions_available=6, portions_total=6,
+                           tag="Local surplus test", status="approved", is_surplus=True,
+                           photo_policy_required=False)
+            db.add(surplus)
+        surplus.prepared_at = now - timedelta(hours=1)
+        surplus.order_by = now + timedelta(hours=5)
+        surplus.portions_available = max(surplus.portions_available, 2)
+        surplus.portions_total = max(surplus.portions_total, surplus.portions_available)
         db.commit()
-    print("Order Test Kitchen ready: three approved, orderable local test dishes. No real food or delivery is offered.")
+    print("Order Test Kitchen ready: three regular dishes and one fictional surplus checkout test. No real food or delivery is offered.")
 
 
 if __name__ == "__main__":

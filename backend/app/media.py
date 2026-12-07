@@ -2,13 +2,16 @@ import io
 import os
 import hashlib
 import secrets
+import logging
+from urllib.error import HTTPError, URLError
+from urllib.request import urlopen
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -25,6 +28,82 @@ CurrentUser = Annotated[User, Depends(current_user)]
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "uploads")).resolve()
 IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 Image.MAX_IMAGE_PIXELS = 20_000_000
+CLOUDINARY_PREFIX = "cloudinary:"
+
+
+def cloudinary_enabled() -> bool:
+    storage = os.getenv("UPLOAD_STORAGE", "local").lower()
+    if storage not in {"local", "cloudinary"}:
+        raise HTTPException(503, "UPLOAD_STORAGE must be local or cloudinary")
+    return storage == "cloudinary"
+
+
+def cloudinary_client():
+    import cloudinary
+
+    credentials = {name: os.getenv(name) for name in ("CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET")}
+    if not all(credentials.values()):
+        raise HTTPException(503, "Cloudinary storage is not configured")
+    cloudinary.config(
+        cloud_name=credentials["CLOUDINARY_CLOUD_NAME"],
+        api_key=credentials["CLOUDINARY_API_KEY"],
+        api_secret=credentials["CLOUDINARY_API_SECRET"],
+        secure=True,
+    )
+    return cloudinary
+
+
+def cloudinary_asset(key: str) -> tuple[str, str, str, str]:
+    try:
+        resource_type, delivery_type, identifier = key[len(CLOUDINARY_PREFIX):].split(":", 2)
+        public_id, extension = identifier.rsplit(".", 1)
+        if resource_type not in {"image", "video"} or delivery_type not in {"upload", "authenticated"} or not public_id.startswith("nearbites/"):
+            raise ValueError
+        return resource_type, delivery_type, public_id, extension
+    except ValueError as exc:
+        raise HTTPException(404, "File not found") from exc
+
+
+def cloudinary_response(key: str, content_type: str, filename: str | None = None) -> Response:
+    resource_type, delivery_type, public_id, extension = cloudinary_asset(key)
+    cloudinary_client()
+    if delivery_type == "upload":
+        import cloudinary.utils
+
+        url, _ = cloudinary.utils.cloudinary_url(public_id, resource_type=resource_type, type="upload", format=extension, secure=True)
+        return RedirectResponse(url)
+    import cloudinary.utils
+
+    url = cloudinary.utils.private_download_url(public_id, extension, resource_type=resource_type, type="authenticated", expires_at=int(datetime.now(timezone.utc).timestamp()) + 60)
+    try:
+        with urlopen(url, timeout=30) as remote:
+            data = remote.read(25_000_001)
+    except (HTTPError, URLError, TimeoutError) as exc:
+        logging.exception("Cloudinary proof download failed")
+        raise HTTPException(502, "Proof file is unavailable") from exc
+    if len(data) > 25_000_000:
+        raise HTTPException(502, "Proof file is too large")
+    headers = {"Cache-Control": "private, no-store"}
+    if filename:
+        from urllib.parse import quote
+
+        headers["Content-Disposition"] = f"inline; filename*=UTF-8''{quote(Path(filename).name)}"
+    return Response(data, media_type=content_type, headers=headers)
+
+
+def upload_to_cloudinary(data: bytes, kind: str, public: bool) -> str:
+    cloudinary_client()
+    import cloudinary.uploader
+
+    resource_type = "video" if kind == "video" else "image"
+    delivery_type = "upload" if public else "authenticated"
+    public_id = f"nearbites/{'public' if public else 'proofs'}/{uuid4().hex}"
+    try:
+        result = cloudinary.uploader.upload(data, resource_type=resource_type, type=delivery_type, public_id=public_id, overwrite=False)
+    except Exception as exc:
+        logging.exception("Cloudinary upload failed")
+        raise HTTPException(502, "Upload storage is unavailable") from exc
+    return f"{CLOUDINARY_PREFIX}{resource_type}:{delivery_type}:{result['public_id']}.{result['format']}"
 
 
 def save_file(db: Session, user: User, data: bytes, name: str, content_type: str, kind: str, public: bool = False) -> StoredFile:
@@ -43,10 +122,12 @@ def save_file(db: Session, user: User, data: bytes, name: str, content_type: str
         suffix = ".mp4"
     else:
         raise HTTPException(422, "Invalid file kind")
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    key = f"{uuid4().hex}{suffix}"
-    path = UPLOAD_DIR / key
-    path.write_bytes(data)
+    if cloudinary_enabled():
+        key = upload_to_cloudinary(data, kind, public)
+    else:
+        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        key = f"{uuid4().hex}{suffix}"
+        (UPLOAD_DIR / key).write_bytes(data)
     record = StoredFile(
         owner_id=user.id,
         storage_key=key,
@@ -123,10 +204,12 @@ async def upload_camera_image(
 
 
 @router.get("/media/{file_id}")
-def public_image(file_id: str, db: Db) -> FileResponse:
+def public_image(file_id: str, db: Db) -> Response:
     record = db.get(StoredFile, file_id)
     if record is None or record.kind != "public_image":
         raise HTTPException(404, "Image not found")
+    if record.storage_key.startswith(CLOUDINARY_PREFIX):
+        return cloudinary_response(record.storage_key, record.content_type)
     path = UPLOAD_DIR / record.storage_key
     if not path.is_file():
         raise HTTPException(404, "Image not found")
@@ -134,10 +217,12 @@ def public_image(file_id: str, db: Db) -> FileResponse:
 
 
 @router.get("/training/proofs/{proof_id}/file")
-def proof_file(proof_id: str, user: CurrentUser, db: Db) -> FileResponse:
+def proof_file(proof_id: str, user: CurrentUser, db: Db) -> Response:
     proof = db.get(ProofSubmission, proof_id)
     if proof is None or (proof.user_id != user.id and user.role != "admin"):
         raise HTTPException(404, "Proof not found")
+    if proof.storage_key.startswith(CLOUDINARY_PREFIX):
+        return cloudinary_response(proof.storage_key, proof.content_type, proof.filename)
     path = UPLOAD_DIR / proof.storage_key
     if not path.is_file():
         raise HTTPException(404, "Proof file not found")

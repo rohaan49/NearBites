@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 300" role="img" aria-label="ChefCam review flow from camera frames through quality and YOLO checks to stored evidence and human admin decision">
+  <rect width="1120" height="300" rx="22" fill="#fff8ef"/>
+  <text x="40" y="48" font-family="Arial,sans-serif" font-size="24" font-weight="700" fill="#502919">ChefCam proof review</text>
+  <text x="40" y="75" font-family="Arial,sans-serif" font-size="14" fill="#6b5547">Onboarding evidence, not a guarantee of ongoing hygiene or human identity</text>
+  <g font-family="Arial,sans-serif" text-anchor="middle">
+    <g><rect x="35" y="112" width="180" height="105" rx="15" fill="#fce8d1" stroke="#d8a37a"/><text x="125" y="151" font-size="17" font-weight="700" fill="#502919">Two camera frames</text><text x="125" y="179" font-size="13" fill="#694c3b">Prompted movement</text></g>
+    <g><rect x="252" y="112" width="180" height="105" rx="15" fill="#fce8d1" stroke="#d8a37a"/><text x="342" y="151" font-size="17" font-weight="700" fill="#502919">Image quality</text><text x="342" y="179" font-size="13" fill="#694c3b">Dark / blur / glare</text></g>
+    <g><rect x="469" y="112" width="180" height="105" rx="15" fill="#fce8d1" stroke="#d8a37a"/><text x="559" y="151" font-size="17" font-weight="700" fill="#502919">YOLO11s screen</text><text x="559" y="179" font-size="13" fill="#694c3b">Hairnet + glove boxes</text></g>
+    <g><rect x="686" y="112" width="180" height="105" rx="15" fill="#fce8d1" stroke="#d8a37a"/><text x="776" y="151" font-size="17" font-weight="700" fill="#502919">Stored evidence</text><text x="776" y="179" font-size="13" fill="#694c3b">Frames + detections</text></g>
+    <g><rect x="903" y="112" width="180" height="105" rx="15" fill="#e2f0e5" stroke="#7cac86"/><text x="993" y="151" font-size="17" font-weight="700" fill="#254b30">Admin decision</text><text x="993" y="179" font-size="13" fill="#3f6549">Approve / reject</text></g>
+  </g>
+  <g fill="#ad441d"><path d="M222 162h23l-8-7v5h-15z"/><path d="M439 162h23l-8-7v5h-15z"/><path d="M656 162h23l-8-7v5h-15z"/><path d="M873 162h23l-8-7v5h-15z"/></g>
+  <text x="40" y="263" font-family="Arial,sans-serif" font-size="13" fill="#725949">Poor-quality or missing-gear frames request a retake. Passing frames enter the human review queue; the model never approves a seller on its own.</text>
+</svg>

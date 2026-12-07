@@ -4,11 +4,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .database import get_db
-from .models import Dish, HygieneReport, Kitchen, Order, OrderItem, ProofSubmission, Review, User
+from .models import Dish, HygieneReport, Kitchen, KitchenVisit, Order, OrderItem, ProofSubmission, Review, User
 from .operations import range_start, setting
 from .security import current_user, require_admin
 from .trust import seller_track_record
@@ -45,6 +45,7 @@ def marketplace_discovery(db: Db) -> dict:
     dishes = db.scalars(
         select(Dish).join(Kitchen, Kitchen.id == Dish.kitchen_id).where(
             Dish.status == "approved", Dish.portions_available > 0,
+            or_(Dish.is_surplus.is_(False), Dish.order_by > now),
             Kitchen.status == "active", Kitchen.training_verified.is_(True),
         )
     ).all()
@@ -90,6 +91,8 @@ def marketplace_discovery(db: Db) -> dict:
             "price_pkr": dish.price_pkr, "portion_size": dish.portion_size,
             "image_url": dish.image_url, "portions_available": dish.portions_available,
             "portions_total": dish.portions_total, "tag": dish.tag, "status": dish.status,
+            "is_surplus": dish.is_surplus, "prepared_at": dish.prepared_at,
+            "order_by": dish.order_by, "orderable_now": True,
             "is_sample": False, "is_demo": kitchen.owner.email.endswith("@demo.nearbites.invalid"),
         }
 
@@ -331,7 +334,25 @@ def revenue(admin: Admin, db: Db, range: str = "month", demo: bool = False) -> d
 def seller_insights(user: CurrentUser, db: Db, range: str = "month") -> dict:
     kitchen = db.scalar(select(Kitchen).where(Kitchen.owner_id == user.id))
     if kitchen is None:
-        return {"daily": [], "heatmap": [], "repeat_buyers": 0, "orders": 0}
+        return {"daily": [], "heatmap": [], "repeat_buyers": 0, "orders": 0, "profile_visits": 0, "visiting_buyers": 0, "visiting_buyers_ordered": 0, "visit_to_order_rate": None}
+    demo = user.email.endswith("@demo.nearbites.invalid")
+    visit_since = datetime.now(timezone.utc) - timedelta(days=30)
+    visits = db.scalars(select(KitchenVisit).where(
+        KitchenVisit.kitchen_id == kitchen.id, KitchenVisit.visited_at >= visit_since,
+        KitchenVisit.is_demo.is_(demo),
+    )).all()
+    first_visit: dict[str, datetime] = {}
+    for visit in visits:
+        if visit.buyer_id:
+            at = visit.visited_at.replace(tzinfo=timezone.utc) if visit.visited_at.tzinfo is None else visit.visited_at
+            first_visit[visit.buyer_id] = min(first_visit.get(visit.buyer_id, at), at)
+    visiting_orders = db.scalars(select(Order).where(
+        Order.kitchen_id == kitchen.id, Order.buyer_id.in_(list(first_visit)),
+        Order.placed_at >= visit_since, Order.status.notin_(["cancelled", "rejected"]),
+    )).all() if first_visit else []
+    converted = {order.buyer_id for order in visiting_orders if first_visit[order.buyer_id] <= (
+        order.placed_at.replace(tzinfo=timezone.utc) if order.placed_at.tzinfo is None else order.placed_at
+    ) <= first_visit[order.buyer_id] + timedelta(days=7)}
     orders = completed_orders(db, range_start(range), kitchen.id, demo=user.email.endswith("@demo.nearbites.invalid"))
     by_day_hour: Counter[tuple[int, int]] = Counter()
     buyers: Counter[str] = Counter()
@@ -347,6 +368,10 @@ def seller_insights(user: CurrentUser, db: Db, range: str = "month") -> dict:
         ],
         "repeat_buyers": sum(count > 1 for count in buyers.values()),
         "orders": len(orders),
+        "profile_visits": len(visits),
+        "visiting_buyers": len(first_visit),
+        "visiting_buyers_ordered": len(converted),
+        "visit_to_order_rate": round(100 * len(converted) / len(first_visit), 1) if first_visit else None,
         "average_rating": db.scalar(
             select(func.avg(Review.rating)).where(Review.kitchen_id == kitchen.id)
         ),

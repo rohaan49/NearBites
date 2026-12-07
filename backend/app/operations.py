@@ -1,11 +1,14 @@
 from datetime import datetime, timedelta, timezone
 from collections import Counter, defaultdict
+from hashlib import sha256
 import os
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,6 +19,7 @@ from .models import (
     Dish,
     HygieneReport,
     Kitchen,
+    KitchenVisit,
     ModerationEvent,
     Order,
     OrderItem,
@@ -23,7 +27,7 @@ from .models import (
     Review,
     User,
 )
-from .security import current_user, require_admin
+from .security import bearer, current_user, decode_token, require_admin
 from .email import notify
 from .delivery import distance_km
 
@@ -37,6 +41,10 @@ Admin = Annotated[User, Depends(require_admin)]
 class ReviewIn(BaseModel):
     rating: int = Field(ge=1, le=5)
     comment: str = Field(default="", max_length=2000)
+
+
+class KitchenVisitIn(BaseModel):
+    session_id: UUID
 
 
 class ReportIn(BaseModel):
@@ -87,13 +95,19 @@ def order_for_buyer(db: Session, order_id: str, user: User) -> Order:
     return order
 
 
-def review_out(row: Review) -> dict:
+def reviewer_label(name: str) -> str:
+    parts = name.strip().split()
+    return f"{parts[0]} {parts[-1][0]}." if len(parts) > 1 else (parts[0] if parts else "Customer")
+
+
+def review_out(row: Review, buyer_name: str | None = None) -> dict:
     return {
         "id": row.id,
         "order_id": row.order_id,
         "rating": row.rating,
         "comment": row.comment,
         "created_at": row.created_at,
+        "reviewer_name": reviewer_label(buyer_name) if buyer_name else "Customer",
     }
 
 
@@ -115,7 +129,45 @@ def create_review(order_id: str, payload: ReviewIn, user: CurrentUser, db: Db) -
         db.rollback()
         raise HTTPException(409, "Order already reviewed") from exc
     db.refresh(row)
-    return review_out(row)
+    return review_out(row, user.name)
+
+
+@router.post("/vendors/{vendor_id}/visit")
+def record_kitchen_visit(
+    vendor_id: str, payload: KitchenVisitIn, db: Db,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> dict:
+    kitchen = db.get(Kitchen, vendor_id)
+    if kitchen is None or kitchen.status not in {"active", "sample"}:
+        raise HTTPException(404, "Vendor not found")
+    buyer = None
+    if credentials is not None:
+        claims = decode_token(credentials.credentials, "access")
+        buyer = db.get(User, claims["sub"])
+    if buyer is not None and buyer.id == kitchen.owner_id:
+        return {"recorded": False}
+    now = datetime.now(timezone.utc)
+    key = sha256(f"{os.environ['JWT_SECRET']}:{payload.session_id}".encode()).hexdigest()
+    existing = db.scalar(select(KitchenVisit).where(
+        KitchenVisit.kitchen_id == kitchen.id, KitchenVisit.visitor_key == key,
+        KitchenVisit.visit_day == now.date(),
+    ))
+    if existing is not None:
+        if buyer is not None and existing.buyer_id is None:
+            existing.buyer_id = buyer.id
+            db.commit()
+        return {"recorded": False}
+    db.add(KitchenVisit(
+        kitchen_id=kitchen.id, buyer_id=buyer.id if buyer else None,
+        visitor_key=key, visit_day=now.date(), visited_at=now,
+        is_demo=kitchen.status == "sample" or kitchen.owner.email.endswith("@demo.nearbites.invalid") or bool(buyer and buyer.email.endswith("@demo.nearbites.invalid")),
+    ))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return {"recorded": False}
+    return {"recorded": True}
 
 
 @router.get("/vendors/{vendor_id}/reviews")
@@ -130,7 +182,8 @@ def vendor_reviews(vendor_id: str, db: Db, limit: int = Query(20, ge=1, le=100))
         .limit(limit)
     ).all()
     rating = db.scalar(select(func.avg(Review.rating)).where(Review.kitchen_id == vendor_id))
-    return {"rating": round(float(rating), 1) if rating is not None else None, "items": [review_out(r) for r in rows]}
+    buyers = dict(db.execute(select(User.id, User.name).where(User.id.in_([r.buyer_id for r in rows]))).all()) if rows else {}
+    return {"rating": round(float(rating), 1) if rating is not None else None, "items": [review_out(r, buyers.get(r.buyer_id)) for r in rows]}
 
 
 @router.post("/orders/{order_id}/hygiene-reports", status_code=201)
@@ -198,6 +251,7 @@ def seller_review_insights(user: CurrentUser, db: Db) -> dict:
         .order_by(Review.created_at.desc())
         .limit(50)
     ).all()
+    buyers = dict(db.execute(select(User.id, User.name).where(User.id.in_([r.buyer_id for r in rows]))).all()) if rows else {}
     return {
         "total_reviews": db.scalar(
             select(func.count()).select_from(Review).where(Review.kitchen_id == kitchen.id)
@@ -205,7 +259,7 @@ def seller_review_insights(user: CurrentUser, db: Db) -> dict:
         "average_rating": db.scalar(
             select(func.avg(Review.rating)).where(Review.kitchen_id == kitchen.id)
         ),
-        "recent": [review_out(r) for r in rows],
+        "recent": [review_out(r, buyers.get(r.buyer_id)) for r in rows],
     }
 
 
@@ -236,6 +290,7 @@ def recommendations(user: CurrentUser, db: Db, limit: int = Query(3, ge=1, le=20
     address = db.scalar(select(Address).where(Address.user_id == user.id).order_by(Address.is_default.desc()).limit(1))
     candidates = db.execute(select(Dish, Kitchen).join(Kitchen, Kitchen.id == Dish.kitchen_id).where(
         Dish.status == "approved", Dish.portions_available > 0,
+        or_(Dish.is_surplus.is_(False), Dish.order_by > datetime.now(timezone.utc)),
         Kitchen.status == "active", Kitchen.training_verified.is_(True),
         Kitchen.latitude.is_not(None), Kitchen.longitude.is_not(None),
     )).all()
@@ -272,6 +327,10 @@ def recommendations(user: CurrentUser, db: Db, limit: int = Query(3, ge=1, le=20
                 "image_url": dish.image_url,
                 "portions_available": dish.portions_available,
                 "portions_total": dish.portions_total,
+                "is_surplus": dish.is_surplus,
+                "prepared_at": dish.prepared_at,
+                "order_by": dish.order_by,
+                "orderable_now": True,
                 "tag": dish.tag,
                 "status": dish.status,
                 "is_sample": False,

@@ -1,0 +1,6 @@
+case,source,visible_gear,expected_screen,model_detections,quality_issue,screen_result
+online_person_1,https://www.unaids.org/en/regionscountries/countries/brazil,hairnet_and_gloves,accept,none,none,reject
+online_person_2,https://www.haus-st-marien.de/,hairnet_and_gloves,accept,hairnet_and_glove,none,accept
+online_hairnet_only,https://commons.wikimedia.org/wiki/File:20131022-OO-AC-0008_(10440564685).jpg,hairnet_only,reject,none,none,reject
+online_gloves_only,https://commons.wikimedia.org/wiki/File:Person_wearing_blue_gloves_preparing_for_a_task_in_a_kitchen_setting.jpg,gloves_only,reject,none,none,reject
+online_mannequin_both,https://www.solutionsmedical.net.au/index.php?product_id=3831&route=product%2Fproduct,mannequin_hairnet_and_gloves,reject,hairnet_and_two_gloves,overexposed,reject

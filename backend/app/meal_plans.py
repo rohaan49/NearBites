@@ -117,7 +117,7 @@ def save_plan(db: Session, kitchen: Kitchen, plan: MealPlan, data: PlanIn) -> di
         raise HTTPException(422, "Choose one to three distinct dishes on each meal day")
     ids = {dish_id for options in data.menu.values() for dish_id in options}
     dishes = {dish.id: dish for dish in db.scalars(select(Dish).where(
-        Dish.kitchen_id == kitchen.id, Dish.status == "approved", Dish.id.in_(ids)
+        Dish.kitchen_id == kitchen.id, Dish.status == "approved", Dish.is_surplus.is_(False), Dish.id.in_(ids)
     ))}
     if ids != dishes.keys():
         raise HTTPException(422, "Use approved dishes from your kitchen")

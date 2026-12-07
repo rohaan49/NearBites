@@ -57,6 +57,22 @@ class Kitchen(Base):
     owner: Mapped[User] = relationship()
 
 
+class KitchenVisit(Base):
+    __tablename__ = "kitchen_visits"
+    __table_args__ = (
+        UniqueConstraint("kitchen_id", "visitor_key", "visit_day"),
+        Index("ix_kitchen_visits_kitchen_at", "kitchen_id", "visited_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    kitchen_id: Mapped[str] = mapped_column(ForeignKey("kitchens.id"))
+    buyer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    visitor_key: Mapped[str] = mapped_column(String(64))
+    visit_day: Mapped[date] = mapped_column(Date)
+    visited_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class Dish(Base):
     __tablename__ = "dishes"
 
@@ -74,6 +90,9 @@ class Dish(Base):
     photo_policy_required: Mapped[bool] = mapped_column(Boolean, default=False)
     portions_available: Mapped[int] = mapped_column(Integer)
     portions_total: Mapped[int] = mapped_column(Integer)
+    is_surplus: Mapped[bool] = mapped_column(Boolean, default=False)
+    prepared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    order_by: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     tag: Mapped[str | None] = mapped_column(String(80))
     status: Mapped[str] = mapped_column(String(20), default="pending_review")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

@@ -1,7 +1,7 @@
 # Model performance report
 
 weights: `runs/baseline/weights/best.pt`
-split: `test`  conf: 0.25  IoU match: 0.5
+split: `test`  aggregate metrics: Ultralytics validation defaults; saved error examples: conf 0.25, IoU match 0.5
 
 ## Overall
 

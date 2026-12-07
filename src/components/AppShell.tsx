@@ -43,7 +43,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </span>
           </Link>
 
-          <nav className="hidden md:flex order-last w-full flex-wrap justify-center gap-1 xl:order-none xl:w-auto xl:flex-1">
+          <nav className="order-last hidden w-full min-w-0 items-center justify-center gap-1 overflow-x-auto md:flex">
             {nav.map((n) => {
               const active = n.to === "/" ? path === "/" : path.startsWith(n.to);
               const Icon = n.icon;
@@ -51,7 +51,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Link
                   key={n.to}
                   to={n.to}
-                  className={`relative flex items-center gap-2 px-3.5 py-2 rounded-full text-sm font-medium transition ${
+                  className={`relative flex shrink-0 items-center gap-2 px-3.5 py-2 rounded-full text-sm font-medium transition ${
                     active
                       ? "bg-gradient-spice text-primary-foreground shadow-warm"
                       : "text-muted-foreground hover:text-foreground hover:bg-muted"
@@ -124,7 +124,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 }`}
               >
                 <Icon className="h-5 w-5" />
-                <span className="text-[10px] mt-0.5 font-medium">{n.label}</span>
+                <span className="mt-0.5 text-[10px] font-medium">{t(n.label)}</span>
                 {"badge" in n && n.badge ? (
                   <span key={addPulse} className={`absolute -top-2 -end-2 grid h-6 min-w-6 place-items-center rounded-full border-2 border-card bg-primary px-1 text-[11px] font-extrabold text-primary-foreground shadow-[0_3px_12px_rgba(125,48,22,.38)] ${addPulse ? "cart-count-pop" : ""}`}>
                     {n.badge}

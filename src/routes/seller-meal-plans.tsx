@@ -77,7 +77,7 @@ function SellerMealPlans() {
           : plans.data && !plans.data.can_publish && <p className="rounded-xl bg-muted p-3 text-sm">{t("Your kitchen needs active approval, current training, and a map location to publish.")}</p>}
         {editor && plans.data && (
           listings.data ? <PlanEditor key={editor === "new" ? "new" : editor.id} plan={editor === "new" ? null : editor}
-            dishes={listings.data.items.filter((dish) => dish.status === "approved")}
+            dishes={listings.data.items.filter((dish) => dish.status === "approved" && !dish.is_surplus)}
             canPublish={plans.data.can_publish} sampleKitchen={plans.data.is_sample_kitchen} close={() => setEditor(null)} saved={async () => {
               await Promise.all([plans.refetch(), client.invalidateQueries({ queryKey: ["meal-plans"] })]);
               setEditor(null);

@@ -8,7 +8,7 @@ from statistics import median
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from .database import get_db
@@ -273,7 +273,8 @@ def reorder_prompts(user: CurrentUser, db: Db) -> dict:
     candidates = [dish_id for dish_id, dates in patterns.items() if len(dates) >= 3]
     if not candidates:
         return {"items": []}
-    dishes = db.scalars(select(Dish).where(Dish.id.in_(candidates), Dish.status == "approved", Dish.portions_available > 0)).all()
+    dishes = db.scalars(select(Dish).where(Dish.id.in_(candidates), Dish.status == "approved", Dish.portions_available > 0,
+                                          or_(Dish.is_surplus.is_(False), Dish.order_by > datetime.now(timezone.utc)))).all()
     result = []
     for dish in dishes:
         kitchen = db.get(Kitchen, dish.kitchen_id)

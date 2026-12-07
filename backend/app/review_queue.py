@@ -6,14 +6,14 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from .database import get_db
 from .models import Dish, HygieneReport, Kitchen, ModerationEvent, ProofSubmission, ReviewAssignment, User
 from .operations import setting
 from .security import require_admin
-from .trust import seller_track_record
-from .application_review import application_readiness
+from .trust import seller_tiers_for_kitchens
+from .application_review import application_readiness_many
 
 
 router = APIRouter()
@@ -40,21 +40,33 @@ def pending_target(db: Session, kind: ReviewKind, target_id: str):
 
 
 @router.get("/admin/review-queue")
-def review_queue(admin: Admin, db: Db, demo: bool = False) -> dict:
+def review_queue(admin: Admin, db: Db, demo: bool = False, limit: int = 25, offset: int = 0) -> dict:
+    if not 1 <= limit <= 100 or offset < 0:
+        raise HTTPException(422, "Choose a page size from 1 to 100 and a nonnegative offset")
     now = datetime.now(timezone.utc)
     sla_hours = int(setting(db, "review_sla_hours", "24"))
     reviewers = {row.id: row.name for row in db.scalars(select(User).where(User.role == "admin")).all()}
-    listings = db.scalars(select(Dish).where(Dish.status == "pending_review")).all()
-    proofs = db.scalars(select(ProofSubmission).where(ProofSubmission.status == "pending", ProofSubmission.module_id != "allergens")).all()
-    reports = db.scalars(select(HygieneReport).where(HygieneReport.status == "open")).all()
+    owner_scope = User.email.endswith("@demo.nearbites.invalid")
+    if not demo:
+        owner_scope = ~owner_scope
+    listings = db.scalars(select(Dish).join(Kitchen, Dish.kitchen_id == Kitchen.id)
+                          .join(User, Kitchen.owner_id == User.id)
+                          .where(Dish.status == "pending_review", owner_scope)).all()
+    proofs = db.scalars(select(ProofSubmission).join(Kitchen, ProofSubmission.user_id == Kitchen.owner_id)
+                        .join(User, Kitchen.owner_id == User.id)
+                        .where(ProofSubmission.status == "pending", ProofSubmission.module_id != "allergens",
+                               Kitchen.status != "pending", owner_scope)).all()
+    reports = db.scalars(select(HygieneReport).join(Kitchen, HygieneReport.kitchen_id == Kitchen.id)
+                         .join(User, Kitchen.owner_id == User.id)
+                         .where(HygieneReport.status == "open", owner_scope)).all()
     kitchen_ids = {row.kitchen_id for row in listings} | {row.kitchen_id for row in reports}
     owner_ids = {row.user_id for row in proofs}
-    kitchens = db.scalars(select(Kitchen).where(or_(Kitchen.status == "pending", Kitchen.id.in_(kitchen_ids), Kitchen.owner_id.in_(owner_ids)))).all()
-    scoped = {
-        row.id: row for row in kitchens
-        if bool(row.owner.email.endswith("@demo.nearbites.invalid")) == demo
-    }
-    tiers = {row.id: seller_track_record(db, row)["tier"] for row in scoped.values()}
+    kitchens = db.scalars(select(Kitchen).join(User, Kitchen.owner_id == User.id)
+                          .options(selectinload(Kitchen.owner))
+                          .where(owner_scope, or_(Kitchen.status == "pending", Kitchen.id.in_(kitchen_ids),
+                                                  Kitchen.owner_id.in_(owner_ids)))).all()
+    scoped = {row.id: row for row in kitchens}
+    tiers = seller_tiers_for_kitchens(db, list(scoped.values()))
     open_flags: dict[str, int] = {}
     target_ids = {row.id for row in kitchens if row.status == "pending"} | {row.id for row in listings} | {row.id for row in proofs} | {row.id for row in reports}
     assignments = {(row.target_type, row.target_id): row for row in db.scalars(select(ReviewAssignment).where(ReviewAssignment.target_id.in_(target_ids))).all()} if target_ids else {}
@@ -63,8 +75,9 @@ def review_queue(admin: Admin, db: Db, demo: bool = False) -> dict:
 
     items: list[dict] = []
 
-    def add(kind: ReviewKind, target_id: str, kitchen: Kitchen, title: str, created_at: datetime, application: dict | None = None) -> None:
-        hours = max(0, (now - created_at.replace(tzinfo=timezone.utc)).total_seconds() / 3600)
+    def add(kind: ReviewKind, target_id: str, kitchen: Kitchen, title: str, created_at: datetime) -> None:
+        created_utc = created_at.replace(tzinfo=timezone.utc) if created_at.tzinfo is None else created_at.astimezone(timezone.utc)
+        hours = max(0, (now - created_utc).total_seconds() / 3600)
         flags = open_flags.get(kitchen.id, 0)
         reasons: list[str] = []
         priority = {"hygiene": 100, "proof": 45, "kitchen": 35, "listing": 25}[kind]
@@ -93,7 +106,7 @@ def review_queue(admin: Admin, db: Db, demo: bool = False) -> dict:
             "kitchen_id": kitchen.id,
             "kitchen_name": kitchen.name,
             "seller_tier": tiers[kitchen.id],
-            "created_at": created_at,
+            "created_at": created_utc,
             "waiting_hours": round(hours, 1),
             "overdue": overdue,
             "priority": "urgent" if priority >= 100 else "high" if priority >= 55 else "routine",
@@ -101,12 +114,12 @@ def review_queue(admin: Admin, db: Db, demo: bool = False) -> dict:
             "reasons": reasons,
             "reviewer_id": assignment.reviewer_id if assignment else None,
             "reviewer_name": reviewers.get(assignment.reviewer_id) if assignment else None,
-            "application": application,
+            "application": None,
         })
 
     for kitchen in scoped.values():
         if kitchen.status == "pending":
-            add("kitchen", kitchen.id, kitchen, kitchen.name, kitchen.created_at, application_readiness(db, kitchen))
+            add("kitchen", kitchen.id, kitchen, kitchen.name, kitchen.created_at)
     for listing in listings:
         if listing.kitchen_id in scoped:
             add("listing", listing.id, scoped[listing.kitchen_id], listing.name, listing.review_requested_at or listing.created_at)
@@ -119,15 +132,23 @@ def review_queue(admin: Admin, db: Db, demo: bool = False) -> dict:
         kitchen = scoped.get(report.kitchen_id)
         if kitchen:
             add("hygiene", report.id, kitchen, report.description[:100], report.created_at)
-    items.sort(key=lambda item: (-item["priority_score"], item["created_at"]))
+    items.sort(key=lambda item: (-item["priority_score"], item["created_at"], item["type"], item["id"]))
+    summary = {
+        "open": len(items),
+        "overdue": sum(item["overdue"] for item in items),
+        "unassigned": sum(item["reviewer_id"] is None for item in items),
+        "urgent": sum(item["priority"] == "urgent" for item in items),
+    }
+    page_items = items[offset:offset + limit]
+    pending_on_page = [scoped[item["kitchen_id"]] for item in page_items if item["type"] == "kitchen"]
+    readiness = application_readiness_many(db, pending_on_page)
+    for item in page_items:
+        if item["type"] == "kitchen":
+            item["application"] = readiness[item["kitchen_id"]]
     return {
-        "items": items,
-        "summary": {
-            "open": len(items),
-            "overdue": sum(item["overdue"] for item in items),
-            "unassigned": sum(item["reviewer_id"] is None for item in items),
-            "urgent": sum(item["priority"] == "urgent" for item in items),
-        },
+        "items": page_items,
+        "summary": summary,
+        "page": {"offset": offset, "limit": limit, "total": summary["open"], "has_more": offset + len(page_items) < summary["open"]},
     }
 
 

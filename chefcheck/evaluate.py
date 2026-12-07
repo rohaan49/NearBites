@@ -130,7 +130,8 @@ def main():
 
     # ---- report ----
     L = [f"# Model performance report\n", f"weights: `{a.weights}`  ",
-         f"split: `{a.split}`  conf: {a.conf}  IoU match: {IOU_MATCH}\n",
+         f"split: `{a.split}`  aggregate metrics: Ultralytics validation defaults; "
+         f"saved error examples: conf {a.conf}, IoU match {IOU_MATCH}\n",
          "## Overall\n",
          "| metric | value |", "|---|---|"]
     L += [f"| {k} | {v:.4f} |" for k, v in metrics["overall"].items()]

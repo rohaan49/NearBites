@@ -55,6 +55,7 @@ from .analytics_extended import router as analytics_extended_router
 from .admin_users import router as admin_users_router
 from .chefcam import router as chefcam_router
 from .meal_plans import router as meal_plan_router
+from .meal_finder import router as meal_finder_router
 
 
 api = FastAPI(title="NearBites API", version="0.1.0")
@@ -68,6 +69,7 @@ api.include_router(analytics_extended_router)
 api.include_router(admin_users_router)
 api.include_router(chefcam_router)
 api.include_router(meal_plan_router)
+api.include_router(meal_finder_router)
 api.add_middleware(
     CORSMiddleware,
     allow_origins=[os.getenv("FRONTEND_ORIGIN", "http://127.0.0.1:8080")],
@@ -144,6 +146,10 @@ def dish_out(dish: Dish) -> dict:
         "fresh_photo": fresh_dish_photo(dish),
         "portions_available": dish.portions_available,
         "portions_total": dish.portions_total,
+        "is_surplus": dish.is_surplus,
+        "prepared_at": dish.prepared_at,
+        "order_by": dish.order_by,
+        "orderable_now": surplus_window_open(dish),
         "tag": dish.tag,
         "status": dish.status,
         "is_sample": dish.status == "sample",
@@ -207,6 +213,27 @@ def fresh_dish_photo(dish: Dish) -> bool:
     return timedelta(0) <= age <= timedelta(hours=24)
 
 
+def utc_date(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def surplus_window_open(dish: Dish) -> bool:
+    return not dish.is_surplus or (dish.order_by is not None and utc_date(dish.order_by) > datetime.now(timezone.utc))
+
+
+def validate_surplus_window(is_surplus: bool, prepared_at: datetime | None, order_by: datetime | None) -> None:
+    if not is_surplus:
+        if prepared_at is not None or order_by is not None:
+            raise HTTPException(422, "Preparation time and order deadline require a surplus listing")
+        return
+    if prepared_at is None or order_by is None:
+        raise HTTPException(422, "Surplus listings need preparation time and an order deadline")
+    now = datetime.now(timezone.utc)
+    prepared, deadline = utc_date(prepared_at), utc_date(order_by)
+    if not (now - timedelta(hours=24) <= prepared <= now < deadline <= prepared + timedelta(hours=24)):
+        raise HTTPException(422, "Set a preparation time within the last 24 hours and a future order deadline within 24 hours of preparation")
+
+
 def validate_listing_image(db: Session, user: User, image_url: str | None) -> tuple[str, datetime | None, str | None]:
     if not image_url:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Upload a real dish photo")
@@ -259,7 +286,7 @@ def priced_lines(db: Session, lines: list, address_id: str, buyer_id: str) -> tu
     subtotal = 0
     for line in lines:
         dish = dishes[line.dish_id]
-        if dish.status != "approved" or dish.portions_available < line.quantity or not fresh_dish_photo(dish):
+        if dish.status != "approved" or dish.portions_available < line.quantity or not fresh_dish_photo(dish) or not surplus_window_open(dish):
             raise HTTPException(status.HTTP_409_CONFLICT, f"{dish.name} is unavailable")
         subtotal += dish.price_pkr * line.quantity
         priced.append((dish, line.quantity))
@@ -404,7 +431,8 @@ def vendor_dishes(vendor_id: str, db: Db) -> dict:
     if kitchen is None or (kitchen.status != "sample" and (kitchen.status != "active" or not kitchen.training_verified)) or kitchen.latitude is None or kitchen.longitude is None:
         raise not_found("Vendor")
     dishes = db.scalars(
-        select(Dish).where(Dish.kitchen_id == vendor_id, Dish.status.in_(["approved", "sample"]))
+        select(Dish).where(Dish.kitchen_id == vendor_id, Dish.status.in_(["approved", "sample"]),
+                           or_(Dish.is_surplus.is_(False), Dish.order_by > datetime.now(timezone.utc)))
     ).all()
     return {"items": [dish_out(dish) for dish in dishes]}
 
@@ -425,6 +453,7 @@ def dishes(
     stmt = select(Dish).join(Kitchen).where(
         or_(and_(Dish.status == "sample", Kitchen.status == "sample"), and_(Dish.status == "approved", Kitchen.status == "active", Kitchen.training_verified.is_(True))),
         Kitchen.latitude.is_not(None), Kitchen.longitude.is_not(None),
+        or_(Dish.is_surplus.is_(False), Dish.order_by > datetime.now(timezone.utc)),
     )
     if q:
         stmt = stmt.where(or_(Dish.name.ilike(f"%{q}%"), Kitchen.name.ilike(f"%{q}%"), Kitchen.area.ilike(f"%{q}%")))
@@ -448,7 +477,7 @@ def dishes(
 @api.get("/dishes/{dish_id}")
 def dish(dish_id: str, db: Db) -> dict:
     item = db.get(Dish, dish_id)
-    if item is None or item.status not in {"approved", "sample"}:
+    if item is None or item.status not in {"approved", "sample"} or not surplus_window_open(item):
         raise not_found("Dish")
     kitchen = db.get(Kitchen, item.kitchen_id)
     if kitchen is None or (kitchen.status != "sample" and (kitchen.status != "active" or not kitchen.training_verified)) or kitchen.latitude is None or kitchen.longitude is None:
@@ -499,6 +528,7 @@ def create_listing(payload: DishIn, user: CurrentUser, db: Db) -> dict:
     kitchen = own_kitchen(db, user)
     if kitchen.status != "active" or not kitchen.training_verified:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Kitchen approval and training are required")
+    validate_surplus_window(payload.is_surplus, payload.prepared_at, payload.order_by)
     image_url, captured_at, challenge_code = validate_listing_image(db, user, payload.image_url)
     if not image_url:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Add a dish photo before review")
@@ -532,6 +562,15 @@ def update_listing(listing_id: str, payload: DishPatch, user: CurrentUser, db: D
     if item is None or item.kitchen_id != kitchen.id:
         raise not_found("Listing")
     changes = payload.model_dump(exclude_unset=True)
+    proposed_surplus = changes.get("is_surplus", item.is_surplus)
+    proposed_prepared = changes.get("prepared_at", item.prepared_at)
+    proposed_deadline = changes.get("order_by", item.order_by)
+    if not proposed_surplus and "is_surplus" in changes:
+        changes.setdefault("prepared_at", None)
+        changes.setdefault("order_by", None)
+        proposed_prepared = proposed_deadline = None
+    if set(changes) & {"is_surplus", "prepared_at", "order_by"}:
+        validate_surplus_window(proposed_surplus, proposed_prepared, proposed_deadline)
     if "name" in changes:
         changes["name"] = changes["name"].strip()
         if len(changes["name"]) < 2:
@@ -576,6 +615,8 @@ def update_availability(
     if item is None or item.kitchen_id != kitchen.id:
         raise not_found("Listing")
     new_batch = payload.portions_available > item.portions_available or (item.status == "paused" and not payload.paused and payload.portions_available > 0)
+    if item.is_surplus and payload.portions_available > 0 and not surplus_window_open(item):
+        raise HTTPException(409, "This surplus order deadline has passed. Create a new listing for a new batch")
     if item.photo_policy_required and payload.portions_available > 0:
         if not fresh_dish_photo(item):
             raise HTTPException(409, "Capture today's food photo before making portions available")
@@ -703,6 +744,7 @@ def create_order(
                 Dish.id == item.id,
                 Dish.status == "approved",
                 Dish.portions_available >= quantity,
+                or_(Dish.is_surplus.is_(False), Dish.order_by > datetime.now(timezone.utc)),
             )
             .values(portions_available=Dish.portions_available - quantity)
         )
@@ -841,6 +883,8 @@ def decide_listing(listing_id: str, payload: DecisionIn, admin: Admin, db: Db) -
         raise not_found("Listing")
     if item.status != "pending_review":
         raise HTTPException(status.HTTP_409_CONFLICT, "Listing is not pending")
+    if payload.decision == "approve" and not surplus_window_open(item):
+        raise HTTPException(409, "This surplus ordering window has passed. The seller must create a new listing")
     if payload.decision == "approve" and item.photo_policy_required:
         if not fresh_dish_photo(item):
             raise HTTPException(409, "Today's photo expired. Ask the seller to capture another")

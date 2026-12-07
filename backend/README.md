@@ -40,10 +40,22 @@ Later admins can be invited through the admin UI and Brevo email. Never put the 
 | `BREVO_API_KEY` | Brevo transactional email API key. |
 | `BREVO_SENDER_EMAIL` | Sender address verified in Brevo. |
 | `UPLOAD_DIR` | Durable local folder for listing photos and private proofs; defaults to `uploads/`. |
+| `UPLOAD_STORAGE` | `local` by default; set to `cloudinary` for hosted uploads. |
+| `CLOUDINARY_CLOUD_NAME` | Cloudinary product environment cloud name; backend only. |
+| `CLOUDINARY_API_KEY` | Cloudinary API key; backend only. |
+| `CLOUDINARY_API_SECRET` | Cloudinary API secret; backend only. |
 | `DELIVERY_FEE_PKR` | Current fixed delivery charge. |
 | `MAX_DELIVERY_KM` | Maximum distance from kitchen to buyer's address. |
 
 Account registration and password reset require working Brevo credentials; they do not fake delivery. In the configured app, buyers pay cash on delivery. An admin records cash receipt after delivery, which is when the order counts as paid revenue.
+
+## Production storage with Cloudinary and SQLite
+
+Set `UPLOAD_STORAGE=cloudinary` and the three `CLOUDINARY_*` values in your backend host's secret/environment settings. Get them from the Cloudinary Console's API Keys page. For local development, put them in `backend/.env` (which is Git-ignored); never put them in the frontend `.env`, Git, or chat. New listing images are stored as public Cloudinary assets. Training proof images and MP4s use Cloudinary's authenticated delivery type; the API checks the owner/admin before fetching a proof and does not expose a direct Cloudinary URL. Existing files already saved under `UPLOAD_DIR` remain readable from that directory, so retain or migrate those files when moving an existing installation.
+
+SQLite is supported when the backend host provides a **persistent mounted volume**. Set `DATABASE_URL=sqlite:////data/nearbites.db` (an absolute Linux path) and mount the volume at `/data`. The database does not survive a fresh container without that volume. Use one backend instance with SQLite; do not point multiple instances at the same database file over a network share. Back up the SQLite database separately. Cloudinary stores uploads, not the database. The backend start script applies migrations on startup.
+
+To move an existing installation, first back up the database and `UPLOAD_DIR`, set the Cloudinary variables, then run `uv run --env-file .env python -m app.migrate_uploads_to_cloudinary` from `backend/`. It updates stored file and proof references one file at a time and keeps the local copies. If a local file is missing, it stops and reports the file ID. New installations do not need this step. Fictional demo seed scripts write local sample files; run those locally for demonstrations, not as production data.
 
 The Food Safety training module uses the bundled `models/chefcam-gloves-hairnet.pt` YOLO model from the supplied ChefCam project. `uv sync` installs Ultralytics and its inference dependencies. A seller passes the quiz, opens the browser camera on localhost or HTTPS, and submits one frame to `POST /api/v1/seller/training/food-safety/camera-check`. The API reports hairnet and glove detections; when both are present it stores the frame privately for admin review. A model match never auto-approves training.
 
@@ -79,7 +91,7 @@ This adds five months of buyer cohorts and substantial fictional order and revie
 
 After enabling the first sample buyer and seller with your chosen local passwords, run `uv run --env-file .env python -m app.enable_all_sample_logins` to use those same respective passwords for all ten sample sellers, ten sample buyers, and six extra fictional buyers. This is localhost-only and does not reveal passwords.
 
-For local checkout testing, create the separate orderable kitchen and three approved dishes:
+For local checkout testing, create the separate orderable kitchen with three regular test dishes and one explicitly fictional surplus checkout test:
 
 ```sh
 uv run --env-file .env python -m app.seed_order_test_listing

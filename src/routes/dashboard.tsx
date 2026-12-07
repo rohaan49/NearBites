@@ -32,7 +32,7 @@ function Dashboard() {
   const [message, setMessage] = useState("");
   const [kitchenForm, setKitchenForm] = useState({ name: "", chef: "", area: "", bio: "", latitude: null as number | null, longitude: null as number | null });
   const [listingForm, setListingForm] = useState({
-    name: "", description: "", price_pkr: "", portion_size: "regular", portions_available: "", tag: "",
+    name: "", description: "", price_pkr: "", portion_size: "regular", portions_available: "", tag: "", is_surplus: false, prepared_at: "", order_by: "",
   });
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoToken, setPhotoToken] = useState<string | null>(null);
@@ -104,9 +104,12 @@ function Dashboard() {
         portions_available: Number(listingForm.portions_available),
         image_url: uploaded.url,
         tag: listingForm.tag || null,
+        is_surplus: listingForm.is_surplus,
+        prepared_at: listingForm.is_surplus && listingForm.prepared_at ? new Date(listingForm.prepared_at).toISOString() : null,
+        order_by: listingForm.is_surplus && listingForm.order_by ? new Date(listingForm.order_by).toISOString() : null,
       });
       setListings((current) => [...current, created]);
-      setListingForm({ name: "", description: "", price_pkr: "", portion_size: "regular", portions_available: "", tag: "" });
+      setListingForm({ name: "", description: "", price_pkr: "", portion_size: "regular", portions_available: "", tag: "", is_surplus: false, prepared_at: "", order_by: "" });
       setPhoto(null);
       setPhotoToken(null);
       setMessage("Listing sent for admin review.");
@@ -264,6 +267,7 @@ function Dashboard() {
                       <span className="font-semibold">{dish.name} {t("· Rs")} {dish.price_pkr}</span>
                       <span className="capitalize text-muted-foreground">{t(dish.status.replaceAll("_", " "))}</span>
                     </div>
+                    {dish.is_surplus && <p className="mt-1 text-xs text-muted-foreground">{t("Extra prepared portions")} · {t("Order before")} {dish.order_by ? new Date(dish.order_by).toLocaleString() : "—"}{dish.orderable_now === false ? ` · ${t("Expired")}` : ""}</p>}
                     <div className="mt-2 flex items-center gap-2">
                       <label className="text-xs">{t("Portions")}
                         <input type="number" min="0" value={stockDraft[dish.id] ?? dish.portions_available}
@@ -307,6 +311,12 @@ function Dashboard() {
                 <select value={listingForm.portion_size} onChange={(event) => setListingForm((current) => ({ ...current, portion_size: event.target.value }))} className="w-full rounded-xl border border-border bg-background p-3 text-sm">
                   <option value="small">{t("Small")}</option><option value="regular">{t("Regular")}</option><option value="large">{t("Large")}</option>
                 </select>
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={listingForm.is_surplus} onChange={(event) => setListingForm((current) => ({ ...current, is_surplus: event.target.checked, prepared_at: "", order_by: "" }))} />{t("These are extra portions already prepared")}</label>
+                {listingForm.is_surplus && <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="text-sm">{t("Prepared at")}<input required type="datetime-local" value={listingForm.prepared_at} onChange={(event) => setListingForm((current) => ({ ...current, prepared_at: event.target.value }))} className="mt-1 w-full rounded-xl border border-border bg-background p-3" /></label>
+                  <label className="text-sm">{t("Order before")}<input required type="datetime-local" value={listingForm.order_by} onChange={(event) => setListingForm((current) => ({ ...current, order_by: event.target.value }))} className="mt-1 w-full rounded-xl border border-border bg-background p-3" /></label>
+                  <p className="sm:col-span-2 text-xs text-muted-foreground">{t("The ordering window is at most 24 hours after preparation. This deadline does not verify food safety.")}</p>
+                </div>}
                 <DishPhotoPicker photo={photo} onChange={setPhoto} cameraOnly={user?.email !== "order-test-seller@demo.nearbites.invalid"} onCaptureToken={setPhotoToken} />
                 <button disabled={busy} className="rounded-xl bg-gradient-spice px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{t("Submit for review")}</button>
               </form>

@@ -135,6 +135,10 @@ export type Dish = {
   fresh_photo?: boolean;
   portions_available: number;
   portions_total: number;
+  is_surplus?: boolean;
+  prepared_at?: string | null;
+  order_by?: string | null;
+  orderable_now?: boolean;
   tag: string | null;
   status: string;
   is_sample: boolean;

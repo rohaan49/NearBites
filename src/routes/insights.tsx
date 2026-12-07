@@ -2,9 +2,10 @@ import { useLanguage } from "@/lib/language";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
+import { ReviewCarousel, type CustomerReview } from "@/components/ReviewCarousel";
 import { useAuth } from "@/lib/auth";
 import { api } from "@/lib/api";
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 export const Route = createFileRoute("/insights")({
   head: () => ({ meta: [{ title: "Kitchen insights — NearBites" }] }),
@@ -15,12 +16,16 @@ type Insights = {
   orders: number;
   repeat_buyers: number;
   average_rating: number | null;
+  profile_visits: number;
+  visiting_buyers: number;
+  visiting_buyers_ordered: number;
+  visit_to_order_rate: number | null;
   daily: { day: string; orders: number; revenue_pkr: number }[];
   heatmap: { weekday: number; hour: number; orders: number }[];
 };
 type Reviews = {
   total_reviews: number;
-  recent: { id: string; rating: number; comment: string; created_at: string }[];
+  recent: CustomerReview[];
 };
 type ReviewTopics = {
   review_count: number;
@@ -85,6 +90,14 @@ function InsightsPage() {
       .catch(() => setReviewTopics(null));
   }, [user]);
 
+  const dailyByDate = new Map(insights?.daily.map((row) => [row.day, row]) ?? []);
+  const today = new Date();
+  const dailyChart = Array.from({ length: 30 }, (_, index) => {
+    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29 + index);
+    const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    return dailyByDate.get(day) ?? { day, orders: 0, revenue_pkr: 0 };
+  });
+
   return (
     <AppShell>
       <div className="px-4 pt-5">
@@ -94,11 +107,12 @@ function InsightsPage() {
         {error && <p className="mt-3 text-sm text-destructive">{t(error)}</p>}
         {insights && (
           <>
-            <div className="mt-5 grid grid-cols-3 gap-3">
+            <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
               {[
                 ["Delivered orders", insights.orders],
                 ["Repeat buyers", insights.repeat_buyers],
-                ["Rating", insights.average_rating ?? "No reviews"],
+                ["Rating", insights.average_rating == null ? "No reviews" : `${insights.average_rating.toFixed(1)} / 5`],
+                ["Profile visits · 30 days", insights.profile_visits],
               ].map(([label, value]) => (
                 <div key={String(label)} className="rounded-2xl border border-border bg-card p-4">
                   <div className="font-display text-xl font-bold">{value}</div>
@@ -106,17 +120,15 @@ function InsightsPage() {
                 </div>
               ))}
             </div>
+            <p className="mt-3 text-xs text-muted-foreground">{t("A visit is counted once per browser session per kitchen each day. Recording started when this feature was added; older demo orders have no matching visit records.")}</p>
+            <p className="mt-2 text-sm">{t("Signed-in visitors who ordered within 7 days:")} <strong>{insights.visiting_buyers_ordered} / {insights.visiting_buyers}</strong>{insights.visit_to_order_rate !== null ? ` (${insights.visit_to_order_rate}%)` : ""}</p>
             <section className="mt-5 rounded-2xl border border-border bg-card p-5">
               <h2 className="font-display font-bold">{t("Orders by day")}</h2>
-              {insights.daily.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">{t("No delivered orders in this period.")}</p> : (
-                <div className="mt-3 space-y-2">
-                  {insights.daily.map((day) => (
-                    <div key={day.day} className="flex justify-between border-b border-border pb-2 text-sm">
-                      <span>{day.day}</span><span>{day.orders} {t("orders · Rs")} {day.revenue_pkr}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              {insights.daily.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">{t("No delivered orders in this period.")}</p> : <>
+                <p className="mt-1 text-xs text-muted-foreground">{t("Delivered orders in the last 30 days")}</p>
+                <div className="mt-3 h-52"><ResponsiveContainer width="100%" height="100%"><BarChart data={dailyChart}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="day" tickFormatter={(day) => new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })} tick={{ fontSize: 11 }} minTickGap={18} /><YAxis allowDecimals={false} width={30} /><Tooltip /><Bar dataKey="orders" name={t("Delivered orders")} fill="#315e42" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div>
+                <details className="mt-3 text-sm"><summary className="cursor-pointer font-semibold">{t("Daily order and revenue figures")}</summary><div className="mt-3 max-h-64 space-y-2 overflow-y-auto">{insights.daily.map((day) => <div key={day.day} className="flex justify-between border-b border-border pb-2"><span>{day.day}</span><span>{day.orders} {t("orders · Rs")} {day.revenue_pkr}</span></div>)}</div></details>
+              </>}
             </section>
             <section className="mt-5 rounded-2xl border border-border bg-card p-5">
               <h2 className="font-display font-bold">{t("Busy times")}</h2>
@@ -125,17 +137,9 @@ function InsightsPage() {
             </section>
           </>
         )}
-        {reviews && (
-          <section className="mt-5 rounded-2xl border border-border bg-card p-5">
-            <h2 className="font-display font-bold">{t("Customer reviews (")}{reviews.total_reviews})</h2>
-            {reviews.recent.length === 0 && <p className="mt-2 text-sm text-muted-foreground">{t("No reviews yet.")}</p>}
-            {reviews.recent.map((review) => (
-              <div key={review.id} className="mt-3 border-t border-border pt-3 text-sm">
-                <span className="font-semibold">{review.rating}/5</span> · {review.comment || "No written comment"}
-              </div>
-            ))}
-          </section>
-        )}
+        <details className="mt-5 rounded-2xl border border-border bg-card p-4">
+          <summary className="cursor-pointer font-display text-lg font-bold">{t("Customer feedback and review themes")}</summary>
+        {reviews && <ReviewCarousel reviews={reviews.recent} total={reviews.total_reviews} demo={Boolean(user?.email.endsWith("@demo.nearbites.invalid"))} />}
         {reviewTopics && <section className="mt-5 rounded-2xl border border-border bg-card p-5">
           <h2 className="font-display font-bold">{t("Review themes predicted by a text model")}</h2>
           <p className="mt-1 text-xs text-muted-foreground">{reviewTopics.classified_count} {t("of")} {reviewTopics.review_count} {t("reviews in the last 90 days received at least one topic. One review can have several topics. Topics include praise and complaints; a hygiene mention is not a verified safety incident. The model learned from fictional English and Roman Urdu examples.")}</p>
@@ -145,8 +149,11 @@ function InsightsPage() {
           </>}
           <details className="mt-5 rounded-xl border border-border p-3 text-sm"><summary className="cursor-pointer font-semibold">{t("How this model was trained and measured")}</summary><p className="mt-3 text-xs text-muted-foreground">{t(reviewTopics.model.method)}. {reviewTopics.model.training_examples} {t("synthetic training examples and")} {reviewTopics.model.evaluation_examples} {t("separate synthetic evaluation examples.")}</p><div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">{reviewTopics.model.evaluation.map((row) => <div key={row.topic} className="rounded-lg bg-secondary p-2 text-xs"><strong>{t(row.label)}</strong><p>{t("Precision")} {Math.round(row.precision * 100)}%</p><p>{t("Recall")} {Math.round(row.recall * 100)}%</p><p>{t("F1")} {Math.round(row.f1 * 100)}%</p></div>)}</div><p className="mt-4 text-xs font-semibold">{t("Roman Urdu only: held-out synthetic examples")} ({reviewTopics.model.roman_evaluation_examples})</p><div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">{reviewTopics.model.roman_evaluation.map((row) => <div key={row.topic} className="rounded-lg bg-secondary p-2 text-xs"><strong>{t(row.label)}</strong><p>{t("Precision")} {Math.round(row.precision * 100)}%</p><p>{t("Recall")} {Math.round(row.recall * 100)}%</p><p>{t("F1")} {Math.round(row.f1 * 100)}%</p></div>)}</div><p className="mt-3 text-xs text-muted-foreground">{t(reviewTopics.model.limit)}</p></details>
         </section>}
-        {opportunities && <div className="mt-5 grid gap-4 lg:grid-cols-2">
-          <section className="rounded-2xl border border-border bg-card p-5 lg:col-span-2"><h2 className="font-display font-bold">{t("Surplus selling assistant")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("Uses delivered orders to suggest when to show available portions. Times are Pakistan local time.")}</p>{opportunities.surplus_advice.length === 0 ? <p className="mt-4 text-sm text-muted-foreground">{t("Add available portions to an approved dish to see suggestions.")}</p> : <div className="mt-3 grid gap-3 sm:grid-cols-2">{opportunities.surplus_advice.map((row) => <div key={row.dish_id} className="rounded-xl bg-secondary p-3 text-sm"><strong>{row.name}</strong>{row.preview_only && <span className="ms-2 text-xs text-amber-700">{t("Preview only")}</span>}<p className="mt-1">{row.available_portions} {t("portions available")} · {row.delivered_portions_14d} {t("sold in 14 days")}</p><p className="mt-1 text-xs text-muted-foreground">{row.suggested_post_hour === null ? t("Usual order hour: more history needed") : `${t("Usual order hour:")} ${row.suggested_post_hour}:00`}</p><p className="mt-2 text-xs">{t(row.advice)}</p></div>)}</div>}<Link to="/dashboard" className="mt-4 inline-block text-sm font-semibold text-primary underline">{t("Update available portions")}</Link></section>
+        </details>
+        {opportunities && <details className="mt-5 rounded-2xl border border-border bg-card p-4">
+          <summary className="cursor-pointer font-display text-lg font-bold">{t("Planning and customer insights")}</summary>
+          <div className="mt-5 grid gap-4 lg:grid-cols-2">
+          <section className="rounded-2xl border border-border bg-card p-5 lg:col-span-2"><h2 className="font-display font-bold">{t("When to list portions")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("Past orders suggest busy times for each dish. This also covers regular dishes, not only extra portions.")}</p>{opportunities.surplus_advice.length === 0 ? <p className="mt-4 text-sm text-muted-foreground">{t("Add available portions to an approved dish to see suggestions.")}</p> : <div className="mt-3 grid gap-3 sm:grid-cols-2">{opportunities.surplus_advice.map((row) => <div key={row.dish_id} className="rounded-xl bg-secondary p-3 text-sm"><strong>{row.name}</strong>{row.preview_only && <span className="ms-2 text-xs text-amber-700">{t("Preview only")}</span>}<p className="mt-1">{row.available_portions} {t("portions available")} · {row.delivered_portions_14d} {t("sold in 14 days")}</p><p className="mt-1 text-xs text-muted-foreground">{row.suggested_post_hour === null ? t("Usual order hour: more history needed") : `${t("Usual order hour:")} ${row.suggested_post_hour}:00`}</p><p className="mt-2 text-xs">{t(row.advice)}</p></div>)}</div>}<Link to="/dashboard" className="mt-4 inline-block text-sm font-semibold text-primary underline">{t("Update available portions")}</Link></section>
           <section className="rounded-2xl border border-border bg-card p-5"><h2 className="font-display font-bold">{t("Buyer retention")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("First-time buyers from 30–120 days ago. Repeat orders counted within 30 days of their first order.")}</p><div className="mt-4 grid grid-cols-3 gap-2 text-center">{[["First order", opportunities.retention.eligible_first_buyers], ["Second order", opportunities.retention.second_order_within_30_days], ["Third order", opportunities.retention.third_order_within_30_days]].map(([label, value]) => <div key={label} className="rounded-xl bg-secondary p-3"><p className="text-xl font-bold">{value}</p><p className="text-xs">{t(String(label))}</p></div>)}</div>{opportunities.retention.eligible_first_buyers === 0 && <p className="mt-3 text-sm text-muted-foreground">{t("More mature buyer history is needed.")}</p>}<p className="mt-4 text-sm">{opportunities.dormant_regular_count} {t("regular")} {opportunities.dormant_regular_count === 1 ? t("buyer has") : t("buyers have")} {t("gone quiet relative to their usual ordering gap.")}</p></section>
           <section className="rounded-2xl border border-border bg-card p-5"><h2 className="font-display font-bold">{t("Dishes ordered together")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("Pairs found in the same delivered cart during the last 90 days.")}</p>{opportunities.dish_pairs.length === 0 ? <p className="mt-4 text-sm text-muted-foreground">{t("No dish pair has appeared in at least two orders yet.")}</p> : opportunities.dish_pairs.map((pair) => <div key={pair.dish_ids.join("-")} className="mt-3 flex justify-between gap-3 border-b border-border pb-2 text-sm"><span>{pair.names.join(" + ")}</span><strong>{pair.orders_together} {t("orders")}</strong></div>)}</section>
           <section className="rounded-2xl border border-border bg-card p-5"><h2 className="font-display font-bold">{t("Words in reviews")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("Simple keyword counts from")} {opportunities.review_count} {t("written reviews in the last 90 days. A review can mention more than one word.")}</p>{opportunities.review_keywords.length === 0 ? <p className="mt-4 text-sm text-muted-foreground">{t("No tracked keywords in recent reviews.")}</p> : <div className="mt-4 flex flex-wrap gap-2">{opportunities.review_keywords.map((row) => <span key={row.keyword} className="rounded-full bg-secondary px-3 py-1 text-xs font-semibold">{row.keyword} · {row.reviews}</span>)}</div>}{opportunities.review_keyword_trends.length > 0 && <div className="mt-4 space-y-1 border-t border-border pt-3 text-xs">{opportunities.review_keyword_trends.map((row) => <p key={row.keyword} className="flex justify-between"><span className="capitalize">{row.keyword}</span><span>{row.previous_30_days} {t("previous →")} {row.recent_30_days} {t("recent")}</span></p>)}</div>}</section>
@@ -161,7 +168,8 @@ function InsightsPage() {
             </>}
           </section>
           {opportunities.forecast_validation && <details className="rounded-2xl border border-border bg-card p-5 lg:col-span-2"><summary className="cursor-pointer text-sm font-semibold">{t("How this estimate was calculated")}</summary><p className="mt-3 text-xs text-muted-foreground">{t(opportunities.forecast_method)} {t(". This is an estimate, not a guaranteed number of orders.")}</p><div className="mt-3 flex flex-wrap gap-4 text-sm"><span>{t("Weekday average MAE:")} <strong>{opportunities.forecast_validation.weekday_mae}</strong></span><span>{t("Holt-Winters MAE:")} <strong>{opportunities.forecast_validation.holt_winters_mae}</strong></span><span>{t("Used for planning:")} <strong>{opportunities.forecast_selected === "holt_winters" ? t("Holt-Winters") : t("Weekday average")}</strong></span></div><p className="mt-2 text-xs text-muted-foreground">{t("MAE means the average number of orders the estimate missed per day. Lower is better.")}</p><div className="mt-4 h-64"><ResponsiveContainer width="100%" height="100%"><LineChart data={opportunities.forecast}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="day" tickFormatter={(day) => new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })} /><YAxis allowDecimals={false} /><Tooltip /><Legend /><Line dataKey="weekday_average" name={t("Weekday average")} stroke="#b98e68" strokeWidth={2} /><Line dataKey="holt_winters" name={t("Holt-Winters")} stroke="#315e42" strokeWidth={3} /></LineChart></ResponsiveContainer></div></details>}
-        </div>}
+          </div>
+        </details>}
       </div>
     </AppShell>
   );

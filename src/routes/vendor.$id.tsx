@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { DishCard } from "@/components/DishCard";
+import { ReviewCarousel, type CustomerReview } from "@/components/ReviewCarousel";
 import { api, type Dish, type Vendor } from "@/lib/api";
 
 export const Route = createFileRoute("/vendor/$id")({
@@ -15,7 +16,7 @@ function VendorPage() {
   const { id } = Route.useParams();
   const [vendor, setVendor] = useState<Vendor | null>(null);
   const [dishes, setDishes] = useState<Dish[]>([]);
-  const [reviews, setReviews] = useState<{ rating: number; comment: string; created_at: string }[]>([]);
+  const [reviews, setReviews] = useState<CustomerReview[]>([]);
   const [reliability, setReliability] = useState<{ finished_orders: number; delivered_orders: number; cancelled_or_rejected_orders: number; cancellation_rate: number | null; order_completion_rate: number | null; verified_at: string | null; training_verified: boolean } | null>(null);
   const [error, setError] = useState("");
 
@@ -23,7 +24,7 @@ function VendorPage() {
     Promise.all([
       api.get<Vendor>("/vendors/" + encodeURIComponent(id)),
       api.get<{ items: Dish[] }>("/vendors/" + encodeURIComponent(id) + "/dishes"),
-      api.get<{ items: { rating: number; comment: string; created_at: string }[] }>("/vendors/" + encodeURIComponent(id) + "/reviews"),
+      api.get<{ items: CustomerReview[] }>("/vendors/" + encodeURIComponent(id) + "/reviews"),
       api.get<{ finished_orders: number; delivered_orders: number; cancelled_or_rejected_orders: number; cancellation_rate: number | null; order_completion_rate: number | null; verified_at: string | null; training_verified: boolean }>("/vendors/" + encodeURIComponent(id) + "/reliability"),
     ])
       .then(([profile, menu, feedback, trackRecord]) => {
@@ -34,6 +35,19 @@ function VendorPage() {
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Kitchen unavailable"));
   }, [id]);
+
+  useEffect(() => {
+    try {
+      const storageKey = "nearbites-visit-session";
+      let sessionId = sessionStorage.getItem(storageKey);
+      if (!sessionId) {
+        sessionId = crypto.randomUUID();
+        sessionStorage.setItem(storageKey, sessionId);
+      }
+      void api.post(`/vendors/${encodeURIComponent(id)}/visit`, { session_id: sessionId }).catch(() => {});
+    } catch { /* Browsing still works when storage is unavailable. */ }
+  }, [id]);
+
 
   return (
     <AppShell>
@@ -57,16 +71,7 @@ function VendorPage() {
             <div className="mt-3 grid gap-4 sm:grid-cols-2">
               {dishes.map((dish) => <DishCard key={dish.id} dish={dish} />)}
             </div>
-            {reviews.length > 0 && (
-              <section className="mt-6">
-                <h2 className="font-display text-xl font-bold">{t("Customer reviews")}</h2>
-                {reviews.map((review, index) => (
-                  <div key={review.created_at + index} className="mt-3 rounded-xl border border-border bg-card p-3 text-sm">
-                    <strong>{review.rating}/5</strong> · {review.comment || "No written comment"}
-                  </div>
-                ))}
-              </section>
-            )}
+            {reviews.length > 0 && <ReviewCarousel reviews={reviews} total={vendor.review_count} demo={vendor.is_sample} />}
           </>
         )}
       </div>

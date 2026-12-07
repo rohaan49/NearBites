@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field
@@ -54,6 +55,9 @@ class DishIn(BaseModel):
     image_url: str | None = Field(default=None, max_length=2000)
     portions_available: int = Field(ge=0, le=10_000)
     tag: str | None = Field(default=None, max_length=80)
+    is_surplus: bool = False
+    prepared_at: datetime | None = None
+    order_by: datetime | None = None
 
 
 class DishPatch(BaseModel):
@@ -64,6 +68,9 @@ class DishPatch(BaseModel):
     image_url: str | None = Field(default=None, max_length=2000)
     portions_available: int | None = Field(default=None, ge=0, le=10_000)
     tag: str | None = Field(default=None, max_length=80)
+    is_surplus: bool | None = None
+    prepared_at: datetime | None = None
+    order_by: datetime | None = None
 
 
 class DishCostIn(BaseModel):
