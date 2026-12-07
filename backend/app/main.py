@@ -824,6 +824,8 @@ def seller_order_status(order_id: str, payload: OrderStatusIn, user: CurrentUser
         "placed": {"accepted", "rejected"},
         "accepted": {"cooking"},
         "cooking": {"ready"},
+        "ready": {"out_for_delivery"},
+        "out_for_delivery": {"delivered"},
     }
     if payload.status not in allowed.get(order.status, set()):
         raise HTTPException(status.HTTP_409_CONFLICT, "Invalid order status transition")
@@ -840,6 +842,20 @@ def seller_order_status(order_id: str, payload: OrderStatusIn, user: CurrentUser
     buyer = db.get(User, order.buyer_id)
     if buyer:
         notify(db, buyer, "NearBites order update", f"Order {order.id} is now {payload.status}.")
+    return order_out(order)
+
+
+@api.post("/seller/orders/{order_id}/cash-received")
+def seller_cash_received(order_id: str, user: CurrentUser, db: Db) -> dict:
+    kitchen = own_kitchen(db, user)
+    order = db.get(Order, order_id)
+    if order is None or order.kitchen_id != kitchen.id:
+        raise not_found("Order")
+    if order.status != "delivered" or order.payment_method != "cod" or order.payment_status != "unpaid":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only an unpaid delivered cash order can be confirmed")
+    order.payment_status = "paid"
+    db.add(OrderStatusEvent(order_id=order.id, actor_id=user.id, status="cash_received"))
+    db.commit()
     return order_out(order)
 
 

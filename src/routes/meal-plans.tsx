@@ -61,7 +61,7 @@ function MealPlansPage() {
                 {plan.is_demo && <p className="mt-1 text-sm font-semibold text-primary">{t("Fictional demo · no food or delivery")}</p>}
               </div>
               <div>
-                <p className="font-semibold">{t("{price} / delivery", { price: money(plan.price_pkr + plan.delivery_fee_pkr) })}</p>
+                <p className="font-semibold">{t("Meals from {price}", { price: money(Math.min(...Object.values(plan.menu).flat().map((dish) => dish.price_pkr ?? plan.price_pkr))) })} {t("plus delivery")}</p>
                 <p className="text-xs text-muted-foreground">{t("Includes {fee} delivery fee", { fee: money(plan.delivery_fee_pkr) })}</p>
               </div>
             </div>

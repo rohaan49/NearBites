@@ -25,7 +25,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     { to: "/dashboard", label: "Kitchen", icon: BarChart3 },
     { to: "/seller-meal-plans", label: "Plans", icon: CalendarDays },
     { to: "/insights", label: "Insights", icon: BarChart3 },
-    { to: "/seller-training", label: "Training", icon: BookOpen },
     { to: "/account", label: "Me", icon: User },
   ] as const;
   const nav = sellerMode ? sellerNav : buyerNav;

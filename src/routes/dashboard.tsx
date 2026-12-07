@@ -146,6 +146,16 @@ function Dashboard() {
     }
   };
 
+  const confirmCash = async (order: Order) => {
+    try {
+      await api.post("/seller/orders/" + order.id + "/cash-received", {});
+      await load();
+      setMessage("Cash receipt recorded for this order.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not confirm cash receipt");
+    }
+  };
+
   const saveAvailability = async (dish: Dish, paused: boolean) => {
     try {
       await api.patch("/seller/listings/" + dish.id + "/availability", {
@@ -252,6 +262,9 @@ function Dashboard() {
                       )}
                       {order.status === "accepted" && <button onClick={() => advance(order, "cooking")} className="rounded-xl bg-gradient-spice px-3 py-2 text-xs font-semibold text-white">{t("Start cooking")}</button>}
                       {order.status === "cooking" && <button onClick={() => advance(order, "ready")} className="rounded-xl bg-gradient-spice px-3 py-2 text-xs font-semibold text-white">{t("Mark ready")}</button>}
+                      {order.status === "ready" && <button onClick={() => advance(order, "out_for_delivery")} className="rounded-xl bg-gradient-spice px-3 py-2 text-xs font-semibold text-white">{t("Out for delivery")}</button>}
+                      {order.status === "out_for_delivery" && <button onClick={() => advance(order, "delivered")} className="rounded-xl bg-gradient-spice px-3 py-2 text-xs font-semibold text-white">{t("Confirm delivered")}</button>}
+                      {order.status === "delivered" && order.payment_status === "unpaid" && <button onClick={() => { if (window.confirm(t("Confirm you received the full cash amount from this buyer?"))) void confirmCash(order); }} className="rounded-xl bg-mehndi px-3 py-2 text-xs font-semibold text-white">{t("Confirm cash received")}</button>}
                     </div>
                   </div>
                 ))}

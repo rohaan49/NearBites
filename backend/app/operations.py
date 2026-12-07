@@ -56,16 +56,12 @@ class ReasonIn(BaseModel):
 
 
 class AdminStatusIn(BaseModel):
-    status: Literal["out_for_delivery", "delivered", "cancelled"]
+    status: Literal["cancelled"]
 
 
 class ReportDecisionIn(BaseModel):
     status: Literal["resolved", "dismissed"]
     reason: str = Field(min_length=5, max_length=500)
-
-
-class CashReceivedIn(BaseModel):
-    amount_pkr: int = Field(gt=0)
 
 
 class SettingsIn(BaseModel):
@@ -528,8 +524,8 @@ def admin_order_status(order_id: str, payload: AdminStatusIn, admin: Admin, db: 
         "placed": {"cancelled"},
         "accepted": {"cancelled"},
         "cooking": {"cancelled"},
-        "ready": {"out_for_delivery", "cancelled"},
-        "out_for_delivery": {"delivered", "cancelled"},
+        "ready": {"cancelled"},
+        "out_for_delivery": {"cancelled"},
     }
     if payload.status not in allowed.get(order.status, set()):
         raise HTTPException(409, "Invalid order status transition")
@@ -546,31 +542,6 @@ def admin_order_status(order_id: str, payload: AdminStatusIn, admin: Admin, db: 
     if buyer:
         notify(db, buyer, "NearBites delivery update", f"Order {order.id} is now {payload.status}.")
     return {"id": order.id, "status": order.status}
-
-
-@router.post("/admin/orders/{order_id}/cash-received")
-def record_cash_received(order_id: str, payload: CashReceivedIn, admin: Admin, db: Db) -> dict:
-    order = db.get(Order, order_id)
-    if order is None:
-        raise HTTPException(404, "Order not found")
-    if order.payment_method != "cod" or order.status != "delivered":
-        raise HTTPException(409, "Cash can only be confirmed for a delivered COD order")
-    if order.payment_status != "unpaid":
-        raise HTTPException(409, "Payment already recorded")
-    if payload.amount_pkr != order.total_pkr:
-        raise HTTPException(422, "Amount must match the order total")
-    order.payment_status = "paid"
-    db.add(
-        ModerationEvent(
-            actor_id=admin.id,
-            target_type="order",
-            target_id=order.id,
-            action="cash_received",
-            reason=f"PKR {payload.amount_pkr}",
-        )
-    )
-    db.commit()
-    return {"order_id": order.id, "payment_status": order.payment_status}
 
 
 def setting(db: Session, key: str, fallback: str) -> str:

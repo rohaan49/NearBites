@@ -166,6 +166,7 @@ class MealPlan(Base):
     kitchen_id: Mapped[str] = mapped_column(ForeignKey("kitchens.id"), index=True)
     name: Mapped[str] = mapped_column(String(120))
     price_pkr: Mapped[int] = mapped_column(Integer)
+    dish_prices: Mapped[dict[str, int]] = mapped_column(JSON, default=dict)
     capacity: Mapped[int] = mapped_column(Integer)
     delivery_time: Mapped[str] = mapped_column(String(5))
     menu: Mapped[dict[str, list[str]]] = mapped_column(JSON)

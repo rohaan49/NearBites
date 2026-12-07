@@ -11,11 +11,12 @@ export type Plan = {
   is_demo: boolean;
   name: string;
   price_pkr: number;
+  dish_prices: Record<string, number>;
   delivery_fee_pkr: number;
   delivery_time: string;
   capacity: number;
   published: boolean;
-  menu: Record<string, { id: string; name: string; description: string }[]>;
+  menu: Record<string, { id: string; name: string; description: string; price_pkr: number }[]>;
 };
 
 export type Delivery = {

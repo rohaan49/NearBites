@@ -107,7 +107,7 @@ class OrderIn(QuoteIn):
 
 
 class OrderStatusIn(BaseModel):
-    status: Literal["accepted", "rejected", "cooking", "ready"]
+    status: Literal["accepted", "rejected", "cooking", "ready", "out_for_delivery", "delivered"]
 
 
 class DecisionIn(BaseModel):

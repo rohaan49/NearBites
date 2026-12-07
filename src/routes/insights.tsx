@@ -71,18 +71,16 @@ function InsightsPage() {
   const [error, setError] = useState("");
   useEffect(() => {
     if (!user) return;
-    Promise.all([
+    Promise.allSettled([
       api.get<Insights>("/seller/insights"),
       api.get<Reviews>("/seller/review-insights"),
       api.get<Opportunities>("/seller/analytics/opportunities"),
     ])
-      .then(([data, feedback, next]) => {
-        if (!Array.isArray(next.surplus_advice) || !Array.isArray(next.forecast) || !next.retention) {
-          throw new Error("Insights data is out of date. Restart NearBites and refresh this page.");
-        }
-        setInsights(data);
-        setReviews(feedback);
-        setOpportunities(next);
+      .then(([core, feedback, advanced]) => {
+        if (core.status === "fulfilled") setInsights(core.value);
+        else setError(core.reason instanceof Error ? core.reason.message : "Could not load order insights");
+        if (feedback.status === "fulfilled") setReviews(feedback.value);
+        if (advanced.status === "fulfilled" && Array.isArray(advanced.value.surplus_advice) && Array.isArray(advanced.value.forecast)) setOpportunities(advanced.value);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load insights"));
     api.get<ReviewTopics>("/seller/analytics/review-topics")

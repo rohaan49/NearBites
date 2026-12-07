@@ -26,7 +26,8 @@ DeliveryTime = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
 
 class PlanIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    price_pkr: int = Field(ge=1, le=50000)
+    price_pkr: int = Field(default=1, ge=1, le=50000)
+    dish_prices: dict[str, int] = Field(default_factory=dict)
     capacity: int = Field(ge=1, le=100)
     delivery_time: DeliveryTime
     menu: dict[str, list[str]] = Field(min_length=1, max_length=7)
@@ -92,13 +93,15 @@ def plan_out(plan: MealPlan, kitchen: Kitchen, dishes: dict[str, Dish], *, selle
         "is_demo": kitchen.owner.email.endswith("@demo.nearbites.invalid"),
         "name": plan.name,
         "price_pkr": plan.price_pkr,
+        "dish_prices": plan.dish_prices or {},
         "delivery_fee_pkr": delivery_fee(),
         "delivery_time": plan.delivery_time,
         "capacity": plan.capacity,
         "published": plan.published,
         "menu": {
             day: [
-                {"id": dish_id, "name": dishes[dish_id].name, "description": dishes[dish_id].description}
+                {"id": dish_id, "name": dishes[dish_id].name, "description": dishes[dish_id].description,
+                 "price_pkr": (plan.dish_prices or {}).get(dish_id, plan.price_pkr)}
                 for dish_id in options if dish_id in dishes and (seller or dishes[dish_id].status == "approved")
             ]
             for day, options in plan.menu.items()
@@ -112,15 +115,18 @@ def save_plan(db: Session, kitchen: Kitchen, plan: MealPlan, data: PlanIn) -> di
         raise HTTPException(422, "Enter a plan name")
     if data.published and not eligible_kitchen(db, kitchen):
         raise HTTPException(409, "Only active, verified kitchens with a map location can publish plans")
-    if any(day not in "0123456" or len(day) != 1 or not 1 <= len(options) <= 3
+    if any(day not in "0123456" or len(day) != 1 or not 1 <= len(options) <= 2
            or len(options) != len(set(options)) for day, options in data.menu.items()):
-        raise HTTPException(422, "Choose one to three distinct dishes on each meal day")
+        raise HTTPException(422, "Choose one or two distinct dishes on each meal day")
     ids = {dish_id for options in data.menu.values() for dish_id in options}
     dishes = {dish.id: dish for dish in db.scalars(select(Dish).where(
         Dish.kitchen_id == kitchen.id, Dish.status == "approved", Dish.is_surplus.is_(False), Dish.id.in_(ids)
     ))}
     if ids != dishes.keys():
         raise HTTPException(422, "Use approved dishes from your kitchen")
+    if set(data.dish_prices) - ids or any(not 1 <= price <= 50000 for price in data.dish_prices.values()):
+        raise HTTPException(422, "Set a valid price for every selected dish")
+    data.dish_prices = {dish_id: data.dish_prices.get(dish_id, dishes[dish_id].price_pkr) for dish_id in ids}
     if plan.id and data.capacity < plan.capacity:
         over_capacity = db.scalar(
             select(MealDelivery.delivery_date)
@@ -244,13 +250,15 @@ def subscription_quote(db: Session, plan: MealPlan, data: SelectionIn, user: Use
         if counts.get(day, 0) >= plan.capacity:
             raise HTTPException(409, f"This plan is full on {day:%d %B}. Try another weekday or start date.")
     schedule = [(day, choices[data.choices[str(day.weekday())]]) for day in selected]
-    total = plan.price_pkr + delivery_fee()
+    prices = plan.dish_prices or {}
     quote = {
         "end_date": end.isoformat(),
         "delivery_time": plan.delivery_time,
         "delivery_address": f"{address.line1}, {address.area}, {address.city}",
-        "total_pkr": len(schedule) * total,
-        "deliveries": [{"date": day.isoformat(), "dish_name": dish.name, "total_pkr": total} for day, dish in schedule],
+        "total_pkr": sum(prices.get(dish.id, plan.price_pkr) + delivery_fee() for _, dish in schedule),
+        "deliveries": [{"date": day.isoformat(), "dish_name": dish.name,
+                        "meal_price_pkr": prices.get(dish.id, plan.price_pkr),
+                        "total_pkr": prices.get(dish.id, plan.price_pkr) + delivery_fee()} for day, dish in schedule],
     }
     reviewed = {
         "plan_name": plan.name, "quote": quote,

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/auth";
 import { useCart } from "@/lib/cart";
-import { api, type Address } from "@/lib/api";
+import { api, type Address, type Vendor } from "@/lib/api";
 
 export const Route = createFileRoute("/account")({
   head: () => ({ meta: [{ title: "Account — NearBites" }] }),
@@ -18,12 +18,14 @@ function AccountPage() {
   const navigate = useNavigate();
   const [name, setName] = useState(user?.name || "");
   const [addresses, setAddresses] = useState<Address[]>([]);
+  const [sellerKitchen, setSellerKitchen] = useState<Vendor | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
   useEffect(() => {
     setName(user?.name || "");
     if (user) {
+      if (user.role === "seller") api.get<Vendor>("/seller/kitchen").then(setSellerKitchen).catch(() => setSellerKitchen(null));
       api.get<{ items: Address[] }>("/users/me/addresses")
         .then((result) => setAddresses(result.items))
         .catch((err) => setError(err instanceof Error ? err.message : "Could not load addresses"));
@@ -54,6 +56,11 @@ function AccountPage() {
               <div className="text-sm">{user.email}</div>
               <div className="mt-2 text-xs">{user.email_verified ? t("Email verified") : t("Email verification required")}</div>
             </div>
+            {user.role === "seller" && <section className="mt-4 rounded-2xl border border-border bg-card p-4">
+              <h2 className="font-display font-bold">{t("Seller training")}</h2>
+              <p className="mt-1 text-sm">{sellerKitchen?.training_verified ? t("✓ Training verified") : t("Training or proof review is not complete yet.")}</p>
+              <Link to="/seller-training" className="mt-2 inline-block text-sm font-semibold text-primary underline">{sellerKitchen?.training_verified ? t("View training record") : t("Continue training")}</Link>
+            </section>}
             {error && <p className="mt-3 text-sm text-destructive">{t(error)}</p>}
             {message && <p className="mt-3 text-sm text-mehndi">{t(message)}</p>}
             <form onSubmit={saveName} className="mt-5 rounded-2xl border border-border bg-card p-4">
