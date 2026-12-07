@@ -19,7 +19,7 @@ def upgrade() -> None:
     op.add_column("stored_files", sa.Column("sha256", sa.String(64)))
     op.create_index("ix_stored_files_sha256", "stored_files", ["sha256"])
     op.execute(sa.text("""
-        UPDATE dishes SET photo_policy_required = 1
+        UPDATE dishes SET photo_policy_required = TRUE
         WHERE status <> 'sample' AND kitchen_id IN (
             SELECT kitchens.id FROM kitchens JOIN users ON users.id = kitchens.owner_id
             WHERE users.email <> 'order-test-seller@demo.nearbites.invalid'

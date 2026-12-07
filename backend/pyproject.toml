@@ -14,7 +14,8 @@ dependencies = [
   "alembic>=1.14",
   "python-multipart>=0.0.20",
   "pillow>=11.0",
-  "ultralytics==8.4.164",
+  "onnxruntime>=1.20",
+  "numpy>=2",
   "cloudinary>=1.44,<2",
 ]
 

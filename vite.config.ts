@@ -18,7 +18,7 @@ export default defineConfig({
   },
   nitro: windowsPreview
     ? { preset: "bun", output: { dir: ".output-windows" } }
-    : { preset: process.env.VERCEL ? "vercel" : "cloudflare-module" },
+    : { preset: process.env.NITRO_PRESET ?? (process.env.VERCEL ? "vercel" : "cloudflare-module") },
   tanstackStart: {
     // The wrapped entry imports TanStack's generated server entry. In Vite dev,
     // that name resolves back to the wrapper and creates a recursive module load.
