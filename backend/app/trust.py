@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import case, func, select
+from sqlalchemy import Float, case, cast, func, select
 from sqlalchemy.orm import Session
 
 from .models import HygieneReport, Kitchen, Order, Review
@@ -67,7 +67,7 @@ def seller_tiers_for_kitchens(db: Session, kitchens: list[Kitchen]) -> dict[str,
         reviews = {
             row.kitchen_id: row for row in db.execute(
                 select(Review.kitchen_id.label("kitchen_id"), func.count(Review.id).label("total"),
-                       func.avg(Review.rating).label("rating"))
+                       func.avg(cast(Review.rating, Float)).label("rating"))
                 .where(Review.kitchen_id.in_(ids), Review.created_at >= since)
                 .group_by(Review.kitchen_id)
             )

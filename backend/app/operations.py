@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import Float, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -182,7 +182,7 @@ def vendor_reviews(vendor_id: str, db: Db, limit: int = Query(20, ge=1, le=100))
         .order_by(Review.created_at.desc())
         .limit(limit)
     ).all()
-    rating = db.scalar(select(func.avg(Review.rating)).where(Review.kitchen_id == vendor_id))
+    rating = db.scalar(select(func.avg(cast(Review.rating, Float))).where(Review.kitchen_id == vendor_id))
     buyers = dict(db.execute(select(User.id, User.name).where(User.id.in_([r.buyer_id for r in rows]))).all()) if rows else {}
     return {"rating": round(float(rating), 1) if rating is not None else None, "items": [review_out(r, buyers.get(r.buyer_id)) for r in rows]}
 
@@ -216,7 +216,7 @@ def seller_dashboard(user: CurrentUser, db: Db, range: str = "week") -> dict:
         select(Order).where(Order.kitchen_id == kitchen.id, Order.placed_at >= since)
     ).all()
     delivered = [o for o in orders if o.status == "delivered"]
-    rating = db.scalar(select(func.avg(Review.rating)).where(Review.kitchen_id == kitchen.id))
+    rating = db.scalar(select(func.avg(cast(Review.rating, Float))).where(Review.kitchen_id == kitchen.id))
     counts = db.execute(
         select(OrderItem.dish_id, OrderItem.name, func.sum(OrderItem.quantity))
         .join(Order)
@@ -258,7 +258,7 @@ def seller_review_insights(user: CurrentUser, db: Db) -> dict:
             select(func.count()).select_from(Review).where(Review.kitchen_id == kitchen.id)
         ) or 0,
         "average_rating": db.scalar(
-            select(func.avg(Review.rating)).where(Review.kitchen_id == kitchen.id)
+            select(func.avg(cast(Review.rating, Float))).where(Review.kitchen_id == kitchen.id)
         ),
         "recent": [review_out(r, buyers.get(r.buyer_id)) for r in rows],
     }

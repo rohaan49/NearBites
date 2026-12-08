@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import Float, and_, cast, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -119,7 +119,7 @@ def kitchen_out(kitchen: Kitchen) -> dict:
 
 
 def public_kitchen_out(db: Session, kitchen: Kitchen) -> dict:
-    rating = db.scalar(select(func.avg(Review.rating)).where(Review.kitchen_id == kitchen.id))
+    rating = db.scalar(select(func.avg(cast(Review.rating, Float))).where(Review.kitchen_id == kitchen.id))
     review_count = db.scalar(select(func.count()).select_from(Review).where(Review.kitchen_id == kitchen.id)) or 0
     return {
         **kitchen_out(kitchen),

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, or_, select
+from sqlalchemy import Float, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from .database import get_db
@@ -373,7 +373,7 @@ def seller_insights(user: CurrentUser, db: Db, range: str = "month") -> dict:
         "visiting_buyers_ordered": len(converted),
         "visit_to_order_rate": round(100 * len(converted) / len(first_visit), 1) if first_visit else None,
         "average_rating": db.scalar(
-            select(func.avg(Review.rating)).where(Review.kitchen_id == kitchen.id)
+            select(func.avg(cast(Review.rating, Float))).where(Review.kitchen_id == kitchen.id)
         ),
     }
 
