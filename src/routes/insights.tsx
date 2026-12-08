@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { ReviewCarousel, type CustomerReview } from "@/components/ReviewCarousel";
 import { useAuth } from "@/lib/auth";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 export const Route = createFileRoute("/insights")({
@@ -69,6 +69,7 @@ function InsightsPage() {
   const [reviewTopics, setReviewTopics] = useState<ReviewTopics | null>(null);
   const [opportunities, setOpportunities] = useState<Opportunities | null>(null);
   const [error, setError] = useState("");
+  const [noKitchen, setNoKitchen] = useState(false);
   useEffect(() => {
     if (!user) return;
     Promise.allSettled([
@@ -80,6 +81,7 @@ function InsightsPage() {
         if (core.status === "fulfilled") setInsights(core.value);
         else setError(core.reason instanceof Error ? core.reason.message : "Could not load order insights");
         if (feedback.status === "fulfilled") setReviews(feedback.value);
+        else setNoKitchen(feedback.reason instanceof ApiError && feedback.reason.status === 404);
         if (advanced.status === "fulfilled" && Array.isArray(advanced.value.surplus_advice) && Array.isArray(advanced.value.forecast)) setOpportunities(advanced.value);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load insights"));
@@ -103,7 +105,15 @@ function InsightsPage() {
         <h1 className="mt-3 font-display text-2xl font-bold">{t("Kitchen insights")}</h1>
         <p className="mt-1 text-sm text-muted-foreground">{user?.email.endsWith("@demo.nearbites.invalid") ? t("Fictional demo orders and reviews for presentation. These are not real sales or hygiene outcomes.") : t("Based on your delivered orders and submitted reviews. Planning figures are labeled as estimates.")}</p>
         {error && <p className="mt-3 text-sm text-destructive">{t(error)}</p>}
-        {insights && (
+        {noKitchen ? <section role="status" className="mt-5 rounded-2xl border border-border bg-card p-5">
+          <h2 className="font-display font-bold">{t("No kitchen yet")}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{t("Insights start once your kitchen is set up and buyers place orders.")}</p>
+          <Link to="/dashboard" className="mt-3 inline-block text-sm font-semibold text-primary underline">{t("Set up your kitchen →")}</Link>
+        </section> : insights && insights.orders === 0 && <section role="status" className="mt-5 rounded-2xl border border-border bg-card p-5">
+          <h2 className="font-display font-bold">{t("No delivered orders yet")}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{t("Charts, busy times and planning tips fill in after your first delivered orders. Profile visits are counted already.")}</p>
+        </section>}
+        {insights && !noKitchen && (
           <>
             <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
               {[
@@ -135,7 +145,7 @@ function InsightsPage() {
             </section>
           </>
         )}
-        <details className="mt-5 rounded-2xl border border-border bg-card p-4">
+        {(reviews || reviewTopics) && <details className="mt-5 rounded-2xl border border-border bg-card p-4">
           <summary className="cursor-pointer font-display text-lg font-bold">{t("Customer feedback and review themes")}</summary>
         {reviews && <ReviewCarousel reviews={reviews.recent} total={reviews.total_reviews} demo={Boolean(user?.email.endsWith("@demo.nearbites.invalid"))} />}
         {reviewTopics && <section className="mt-5 rounded-2xl border border-border bg-card p-5">
@@ -147,7 +157,7 @@ function InsightsPage() {
           </>}
           <details className="mt-5 rounded-xl border border-border p-3 text-sm"><summary className="cursor-pointer font-semibold">{t("How this model was trained and measured")}</summary><p className="mt-3 text-xs text-muted-foreground">{t(reviewTopics.model.method)}. {reviewTopics.model.training_examples} {t("synthetic training examples and")} {reviewTopics.model.evaluation_examples} {t("separate synthetic evaluation examples.")}</p><div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">{reviewTopics.model.evaluation.map((row) => <div key={row.topic} className="rounded-lg bg-secondary p-2 text-xs"><strong>{t(row.label)}</strong><p>{t("Precision")} {Math.round(row.precision * 100)}%</p><p>{t("Recall")} {Math.round(row.recall * 100)}%</p><p>{t("F1")} {Math.round(row.f1 * 100)}%</p></div>)}</div><p className="mt-4 text-xs font-semibold">{t("Roman Urdu only: held-out synthetic examples")} ({reviewTopics.model.roman_evaluation_examples})</p><div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">{reviewTopics.model.roman_evaluation.map((row) => <div key={row.topic} className="rounded-lg bg-secondary p-2 text-xs"><strong>{t(row.label)}</strong><p>{t("Precision")} {Math.round(row.precision * 100)}%</p><p>{t("Recall")} {Math.round(row.recall * 100)}%</p><p>{t("F1")} {Math.round(row.f1 * 100)}%</p></div>)}</div><p className="mt-3 text-xs text-muted-foreground">{t(reviewTopics.model.limit)}</p></details>
         </section>}
-        </details>
+        </details>}
         {opportunities && <details className="mt-5 rounded-2xl border border-border bg-card p-4">
           <summary className="cursor-pointer font-display text-lg font-bold">{t("Planning and customer insights")}</summary>
           <div className="mt-5 grid gap-4 lg:grid-cols-2">

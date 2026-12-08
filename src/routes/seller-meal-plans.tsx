@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 import { AppShell } from "@/components/AppShell";
 import { ApiError, api, type Dish } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { WEEKDAYS, mealButton, mealInput, mealSecondary, type Delivery, type Plan } from "@/lib/meal-plans";
+import { MEALS_PER_DAY, WEEKDAYS, mealButton, mealInput, mealSecondary, type Delivery, type Plan } from "@/lib/meal-plans";
 
 export const Route = createFileRoute("/seller-meal-plans")({
   head: () => ({ meta: [{ title: "Manage meal plans — NearBites" }] }),
@@ -63,7 +63,7 @@ function SellerMealPlans() {
             <p className="mt-2 text-sm text-muted-foreground">{t("Set a weekly menu and see what subscribers have booked.")}</p>
             {plans.data && <p className="mt-1 text-sm font-semibold text-primary">{plans.data.kitchen_name}</p>}
           </div>
-          {plans.data && <button onClick={() => setEditor("new")} className={mealButton}>{t("New plan")}</button>}
+          {plans.data && !plans.data.is_sample_kitchen && <button onClick={() => setEditor("new")} className={mealButton}>{t("New plan")}</button>}
         </header>
         {!hydrated && <p>{t("Loading your account…")}</p>}
         {hydrated && !user && <p><Link to="/login" className="font-semibold text-primary">{t("Log in")}</Link> {t("to manage your kitchen’s meal plans.")}</p>}
@@ -145,7 +145,7 @@ function SellerMealPlans() {
 function PlanEditor({ plan, dishes, canPublish, sampleKitchen, close, saved }: {
   plan: Plan | null; dishes: Dish[]; canPublish: boolean; sampleKitchen: boolean; close: () => void; saved: () => Promise<void>;
 }) {
-  const { t } = useLanguage();
+  const { t, money } = useLanguage();
   const [name, setName] = useState(plan?.name ?? "");
   const [prices, setPrices] = useState<Record<string, string>>(Object.fromEntries(
     Object.values(plan?.menu ?? {}).flat().map((dish) => [dish.id, String(dish.price_pkr)]),
@@ -153,8 +153,16 @@ function PlanEditor({ plan, dishes, canPublish, sampleKitchen, close, saved }: {
   const [time, setTime] = useState(plan?.delivery_time ?? "13:00");
   const [capacity, setCapacity] = useState(plan?.capacity.toString() ?? "10");
   const [menu, setMenu] = useState<Record<string, string[]>>(
-    Object.fromEntries(Object.entries(plan?.menu ?? {}).map(([day, options]) => [day, options.map((dish) => dish.id)])),
+    Object.fromEntries(Object.entries(plan?.menu ?? {}).map(([day, options]) => [day, options.slice(0, MEALS_PER_DAY).map((dish) => dish.id)])),
   );
+  const trimmedDays = Object.entries(plan?.menu ?? {}).filter(([, options]) => options.length > MEALS_PER_DAY).map(([day]) => WEEKDAYS[Number(day)]);
+  const listingPrice = (id: string) => dishes.find((dish) => dish.id === id)?.price_pkr;
+  const choose = (day: number, slot: number, id: string) => {
+    const options = [...(menu[day] ?? [])];
+    options[slot] = id;
+    setMenu({ ...menu, [day]: options });
+    if (id && prices[id] == null) setPrices({ ...prices, [id]: String(listingPrice(id) ?? "") });
+  };
   const [published, setPublished] = useState(!!plan?.published && canPublish);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -171,7 +179,7 @@ function PlanEditor({ plan, dishes, canPublish, sampleKitchen, close, saved }: {
       return;
     }
     const ids = [...new Set(Object.values(selected).flat())];
-    const dish_prices = Object.fromEntries(ids.map((id) => [id, Number(prices[id] ?? dishes.find((dish) => dish.id === id)?.price_pkr ?? 0)]));
+    const dish_prices = Object.fromEntries(ids.map((id) => [id, Number(prices[id] ?? listingPrice(id) ?? 0)]));
     if (Object.values(dish_prices).some((value) => !Number.isInteger(value) || value < 1 || value > 50000)) {
       setError("Enter a valid price for each selected meal."); setBusy(false); return;
     }
@@ -195,38 +203,44 @@ function PlanEditor({ plan, dishes, canPublish, sampleKitchen, close, saved }: {
         <label className="text-sm font-semibold">{t("Delivery time (Pakistan)")}<input className={mealInput} required type="time" value={time} onChange={(event) => setTime(event.target.value)} /></label>
         <label className="text-sm font-semibold">{t("Daily capacity for this plan")}<input className={mealInput} required type="number" min={1} max={100} value={capacity} onChange={(event) => setCapacity(event.target.value)} /></label>
       </fieldset>
-      <p className="mt-4 text-sm text-muted-foreground">{t("Choose up to two approved dishes per day. Set each meal's price below. Changes apply only to new bookings.")}</p>
-      {!sampleKitchen && <p className="mt-2 text-sm">{t("Want another meal? Add any dish on your")} <Link to="/dashboard" hash="add-dish" className="font-semibold text-primary underline">{t("kitchen dashboard")}</Link>{t(". After admin approval, it will appear in these menus. Each kitchen sees only its own dishes.")}</p>}
-      {!dishes.length && <p className="mt-3 text-sm">{t("There are no approved regular dishes yet. Add a dish on your")} <Link to="/dashboard" hash="add-dish" className="font-semibold text-primary underline">{t("kitchen dashboard")}</Link> {t("and wait for approval before placing it in a plan.")}</p>}
-      <fieldset disabled={busy} className="mt-3 grid gap-2">
-        {WEEKDAYS.map((day, index) => (
-          <fieldset key={day} className="rounded-xl border border-border p-3">
-            <legend className="px-1 text-sm font-semibold">{t(day)}</legend>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {[0, 1].map((slot) => {
+      <p className="mt-4 text-sm text-muted-foreground">{t("Offer up to two approved dishes on each day. Each meal uses the dish's listing price unless you set a meal-plan price. Changes apply only to new bookings.")}</p>
+      {trimmedDays.length > 0 && <p role="status" className="mt-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{t("Plans now allow two meals a day. Only the first two meals were kept on:")} {trimmedDays.map((day) => t(day)).join(", ")}. {t("Save to confirm.")}</p>}
+      {!sampleKitchen && dishes.length > 0 && <p className="mt-2 text-sm">{t("Want another meal? Add any dish on your")} <Link to="/dashboard" hash="add-dish" className="font-semibold text-primary underline">{t("kitchen dashboard")}</Link>{t(". After admin approval, it will appear in these menus. Each kitchen sees only its own dishes.")}</p>}
+      {dishes.length === 0 ? <p role="status" className="mt-3 rounded-xl border border-border bg-muted p-4 text-sm">{t("You have no approved regular dishes yet, so there is nothing to put on a day. Add a dish on your")} <Link to="/dashboard" hash="add-dish" className="font-semibold text-primary underline">{t("kitchen dashboard")}</Link> {t("and wait for admin approval, then come back to build the menu.")}</p> : (
+      <fieldset disabled={busy} className="mt-3 grid gap-3">
+        {WEEKDAYS.map((day, index) => {
+          const chosen = (menu[index] ?? []).filter(Boolean);
+          return (
+          <section key={day} aria-labelledby={`day-${index}`} className={`rounded-xl border p-3 ${chosen.length ? "border-primary bg-primary/5" : "border-border"}`}>
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 id={`day-${index}`} className="text-sm font-semibold">{t(day)}</h3>
+              <span className="text-xs text-muted-foreground">{chosen.length ? t("{count} of 2 meals", { count: chosen.length }) : t("No meals · day off")}</span>
+            </div>
+            <div className="mt-2 grid gap-3 sm:grid-cols-2">
+              {Array.from({ length: MEALS_PER_DAY }, (_, slot) => {
                 const selected = menu[index]?.[slot] ?? "";
-                return <select key={slot} disabled={!dishes.length} aria-label={t("{day} option {number}", { day: t(day), number: slot + 1 })} className={mealInput} value={selected}
-                  onChange={(event) => {
-                    const options = [...(menu[index] ?? ["", ""])];
-                    options[slot] = event.target.value;
-                    setMenu({ ...menu, [index]: options });
-                    if (event.target.value && prices[event.target.value] == null) {
-                      setPrices({ ...prices, [event.target.value]: String(dishes.find((dish) => dish.id === event.target.value)?.price_pkr ?? "") });
-                    }
-                  }}>
-                  <option value="">{t("No dish")}</option>
-                  {selected && !dishes.some((dish) => dish.id === selected) && <option value={selected}>{t("Unavailable dish")}</option>}
-                  {dishes.map((dish) => <option key={dish.id} value={dish.id}
-                    disabled={dish.id !== selected && menu[index]?.includes(dish.id)}>{dish.name}</option>)}
-                </select>;
+                const listed = selected ? listingPrice(selected) : undefined;
+                return <div key={slot} className="rounded-lg border border-border bg-background p-2">
+                  <label className="block text-xs font-semibold">{t("Meal {number}", { number: slot + 1 })}
+                    <select className={mealInput} value={selected} onChange={(event) => choose(index, slot, event.target.value)}>
+                      <option value="">{t("No dish")}</option>
+                      {selected && !dishes.some((dish) => dish.id === selected) && <option value={selected}>{t("Unavailable dish")}</option>}
+                      {dishes.map((dish) => <option key={dish.id} value={dish.id}
+                        disabled={dish.id !== selected && menu[index]?.includes(dish.id)}>{dish.name}</option>)}
+                    </select>
+                  </label>
+                  {selected && <label className="mt-2 block text-xs font-semibold">{t("Price for this meal (Rs)")}
+                    <input className={mealInput} type="number" min={1} max={50000} required value={prices[selected] ?? String(listed ?? "")}
+                      onChange={(event) => setPrices({ ...prices, [selected]: event.target.value })} />
+                    {listed != null && <span className="mt-1 block font-normal text-muted-foreground">{t("Listing price {price}", { price: money(listed) })}{prices[selected] != null && Number(prices[selected]) !== listed && <> · <button type="button" className="font-semibold text-primary underline" onClick={() => setPrices({ ...prices, [selected]: String(listed) })}>{t("Use listing price")}</button></>}</span>}
+                  </label>}
+                </div>;
               })}
             </div>
-          </fieldset>
-        ))}
-      </fieldset>
-      {[...new Set(Object.values(menu).flat().filter(Boolean))].map((id) => <label key={id} className="mt-3 block max-w-sm text-sm font-semibold">{dishes.find((dish) => dish.id === id)?.name ?? t("Unavailable dish")} — {t("Meal-plan price (Rs)")}
-        <input className={mealInput} type="number" min={1} max={50000} required value={prices[id] ?? String(dishes.find((dish) => dish.id === id)?.price_pkr ?? "")} onChange={(event) => setPrices({ ...prices, [id]: event.target.value })} />
-      </label>)}
+          </section>);
+        })}
+        <p className="text-xs text-muted-foreground">{t("A dish's price is shared by every day it appears on.")}</p>
+      </fieldset>)}
       <label className="mt-4 flex items-center gap-2 text-sm">
         <input type="checkbox" checked={published} disabled={!canPublish || busy} onChange={(event) => setPublished(event.target.checked)} /> {t("Publish for buyers")}
       </label>
