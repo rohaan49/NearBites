@@ -24,7 +24,9 @@ type Quote = {
   delivery_time: string;
   delivery_address: string;
   total_pkr: number;
-  deliveries: { date: string; dish_name: string; total_pkr: number }[];
+  meals_pkr: number;
+  delivery_fees_pkr: number;
+  deliveries: { date: string; dish_name: string; meal_price_pkr: number; total_pkr: number }[];
 };
 
 function MealPlansPage() {
@@ -62,7 +64,7 @@ function MealPlansPage() {
               </div>
               <div>
                 <p className="font-semibold">{t("Meals from {price}", { price: money(Math.min(...Object.values(plan.menu).flat().map((dish) => dish.price_pkr ?? plan.price_pkr))) })} {t("plus delivery")}</p>
-                <p className="text-xs text-muted-foreground">{t("Includes {fee} delivery fee", { fee: money(plan.delivery_fee_pkr) })}</p>
+                <p className="text-xs text-muted-foreground">{t("Delivery {fee} per meal", { fee: money(plan.delivery_fee_pkr) })}</p>
               </div>
             </div>
             <dl className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -181,7 +183,7 @@ function BookPlan({ plan, earliest, latest }: { plan: Plan; earliest: string; la
           <label key={day} className="text-sm font-semibold">{t(WEEKDAYS[Number(day)])}
             <select className={mealInput} value={choices[day] ?? ""} onChange={(event) => choose(day, event.target.value)}>
               <option value="">{t("No meal")}</option>
-              {options.map((dish) => <option key={dish.id} value={dish.id}>{plan.is_demo ? t(dish.name) : dish.name}</option>)}
+              {options.map((dish) => <option key={dish.id} value={dish.id}>{plan.is_demo ? t(dish.name) : dish.name} · {money(dish.price_pkr)}</option>)}
             </select>
             {options.filter((dish) => dish.id === choices[day] && dish.description).map((dish) => (
               <span key={dish.id} dir="auto" className="mt-1 block text-xs font-normal text-muted-foreground">
@@ -193,11 +195,12 @@ function BookPlan({ plan, earliest, latest }: { plan: Plan; earliest: string; la
       </fieldset>
       {quote && <div className="rounded-xl bg-muted/60 p-4 text-sm">
         <p className="font-semibold">{t("{count} meals through {date} · {total} total", { count: quote.deliveries.length, date: formatDate(quote.end_date), total: money(quote.total_pkr) })}</p>
+        <p className="mt-1">{t("Meals {meals} + delivery {fees}", { meals: money(quote.meals_pkr), fees: money(quote.delivery_fees_pkr) })}</p>
         <p className="mt-1">{t("Cash due at each delivery ·")} {formatTime(quote.delivery_time)} {t("PKT")}</p>
         <p className="mt-1"><bdi>{quote.delivery_address}</bdi></p>
         <details className="mt-2">
           <summary className="cursor-pointer font-semibold">{t("View delivery dates")}</summary>
-          <ul className="mt-2 space-y-1">{quote.deliveries.map((row) => <li key={row.date}>{formatDate(row.date)} · {plan.is_demo ? t(row.dish_name) : row.dish_name} · {money(row.total_pkr)}</li>)}</ul>
+          <ul className="mt-2 space-y-1">{quote.deliveries.map((row) => <li key={row.date}>{formatDate(row.date)} · {plan.is_demo ? t(row.dish_name) : row.dish_name} · {money(row.meal_price_pkr)} + {money(row.total_pkr - row.meal_price_pkr)} {t("delivery")} = {money(row.total_pkr)}</li>)}</ul>
         </details>
       </div>}
       {error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}

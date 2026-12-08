@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 from .database import get_db
 from .media import save_file
 from .models import (
+    AdminSetting,
+    HygieneReport,
     Kitchen,
     ModerationEvent,
     ProofSubmission,
@@ -265,14 +267,24 @@ def pending_proofs(admin: Admin, db: Db, status: str = "pending") -> dict:
         .where(ProofSubmission.status == status, ProofSubmission.module_id != "allergens")
         .order_by(ProofSubmission.submitted_at)
     ).all()
+    sla = db.get(AdminSetting, "review_sla_hours")
+    sla_hours = int(sla.value) if sla else 24
+    overdue_before = datetime.now(timezone.utc) - timedelta(hours=sla_hours)
+    open_reports = dict(db.execute(select(HygieneReport.kitchen_id, func.count(HygieneReport.id))
+                                   .where(HygieneReport.status == "open").group_by(HygieneReport.kitchen_id)).all())
     items = []
     for row in rows:
         seller = db.get(User, row.user_id)
         kitchen = db.scalar(select(Kitchen).where(Kitchen.owner_id == row.user_id))
+        submitted = row.submitted_at if row.submitted_at.tzinfo else row.submitted_at.replace(tzinfo=timezone.utc)
+        urgent = [f"Waiting beyond the {sla_hours}-hour review target"] if submitted < overdue_before else []
+        if kitchen and open_reports.get(kitchen.id):
+            urgent.append("Kitchen has an open hygiene report")
         items.append(proof_out(row) | {
             "seller_name": seller.name if seller else None,
             "kitchen_name": kitchen.name if kitchen else None,
             "is_demo": seller.email.endswith("@demo.nearbites.invalid"),
+            "urgent_reasons": urgent,
         })
     return {"items": items}
 

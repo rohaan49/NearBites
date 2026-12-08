@@ -60,6 +60,11 @@ def delivery_fee() -> int:
     return int(os.getenv("DELIVERY_FEE_PKR", "80"))
 
 
+def meal_price(plan: MealPlan, dish_id: str) -> int:
+    # Plans saved before per-dish prices keep their single plan price.
+    return (plan.dish_prices or {}).get(dish_id, plan.price_pkr)
+
+
 def eligible_kitchen(db: Session, kitchen: Kitchen) -> bool:
     return (
         kitchen.status == "active" and kitchen.training_verified
@@ -101,7 +106,7 @@ def plan_out(plan: MealPlan, kitchen: Kitchen, dishes: dict[str, Dish], *, selle
         "menu": {
             day: [
                 {"id": dish_id, "name": dishes[dish_id].name, "description": dishes[dish_id].description,
-                 "price_pkr": (plan.dish_prices or {}).get(dish_id, plan.price_pkr)}
+                 "price_pkr": meal_price(plan, dish_id)}
                 for dish_id in options if dish_id in dishes and (seller or dishes[dish_id].status == "approved")
             ]
             for day, options in plan.menu.items()
@@ -127,6 +132,7 @@ def save_plan(db: Session, kitchen: Kitchen, plan: MealPlan, data: PlanIn) -> di
     if set(data.dish_prices) - ids or any(not 1 <= price <= 50000 for price in data.dish_prices.values()):
         raise HTTPException(422, "Set a valid price for every selected dish")
     data.dish_prices = {dish_id: data.dish_prices.get(dish_id, dishes[dish_id].price_pkr) for dish_id in ids}
+    data.price_pkr = min(data.dish_prices.values())
     if plan.id and data.capacity < plan.capacity:
         over_capacity = db.scalar(
             select(MealDelivery.delivery_date)
@@ -250,15 +256,17 @@ def subscription_quote(db: Session, plan: MealPlan, data: SelectionIn, user: Use
         if counts.get(day, 0) >= plan.capacity:
             raise HTTPException(409, f"This plan is full on {day:%d %B}. Try another weekday or start date.")
     schedule = [(day, choices[data.choices[str(day.weekday())]]) for day in selected]
-    prices = plan.dish_prices or {}
+    fee = delivery_fee()
+    deliveries = [{"date": day.isoformat(), "dish_name": dish.name, "meal_price_pkr": meal_price(plan, dish.id),
+                   "total_pkr": meal_price(plan, dish.id) + fee} for day, dish in schedule]
     quote = {
         "end_date": end.isoformat(),
         "delivery_time": plan.delivery_time,
         "delivery_address": f"{address.line1}, {address.area}, {address.city}",
-        "total_pkr": sum(prices.get(dish.id, plan.price_pkr) + delivery_fee() for _, dish in schedule),
-        "deliveries": [{"date": day.isoformat(), "dish_name": dish.name,
-                        "meal_price_pkr": prices.get(dish.id, plan.price_pkr),
-                        "total_pkr": prices.get(dish.id, plan.price_pkr) + delivery_fee()} for day, dish in schedule],
+        "meals_pkr": sum(row["meal_price_pkr"] for row in deliveries),
+        "delivery_fees_pkr": fee * len(deliveries),
+        "total_pkr": sum(row["total_pkr"] for row in deliveries),
+        "deliveries": deliveries,
     }
     reviewed = {
         "plan_name": plan.name, "quote": quote,

@@ -43,7 +43,7 @@ def main() -> None:
                 id=plan_id, kitchen_id=kitchen.id, name="Workweek Lunch Plan", price_pkr=450,
                 capacity=10, delivery_time="13:00", published=True,
                 menu={"0": [daal, karahi], "1": [karahi, biryani], "2": [daal, biryani],
-                      "3": [karahi, daal], "4": [biryani, daal, karahi]},
+                      "3": [karahi, daal], "4": [biryani, daal]},
             ))
         if password is not None:
             seller.password_hash = password_hash.hash(password)

@@ -59,6 +59,11 @@ class AdminStatusIn(BaseModel):
     status: Literal["cancelled"]
 
 
+class OrderCorrectionIn(BaseModel):
+    correction: Literal["cash_not_received", "not_delivered"]
+    reason: str = Field(min_length=5, max_length=500)
+
+
 class ReportDecisionIn(BaseModel):
     status: Literal["resolved", "dismissed"]
     reason: str = Field(min_length=5, max_length=500)
@@ -547,6 +552,27 @@ def admin_order_status(order_id: str, payload: AdminStatusIn, admin: Admin, db: 
 def setting(db: Session, key: str, fallback: str) -> str:
     row = db.get(AdminSetting, key)
     return row.value if row else fallback
+
+
+@router.post("/admin/orders/{order_id}/correction")
+def admin_order_correction(order_id: str, payload: OrderCorrectionIn, admin: Admin, db: Db) -> dict:
+    """Undo a seller's handoff or cash confirmation after a dispute; sellers own the routine steps."""
+    order = db.get(Order, order_id)
+    if order is None:
+        raise HTTPException(404, "Order not found")
+    if payload.correction == "cash_not_received":
+        if order.payment_status != "paid" or order.payment_method != "cod":
+            raise HTTPException(409, "Only a cash order marked paid can be reopened")
+        order.payment_status = "unpaid"
+    else:
+        if order.status != "delivered" or order.payment_status == "paid":
+            raise HTTPException(409, "Reopen the cash payment first, then the delivery")
+        order.status = "out_for_delivery"
+        db.add(OrderStatusEvent(order_id=order.id, actor_id=admin.id, status="out_for_delivery"))
+    db.add(ModerationEvent(actor_id=admin.id, target_type="order", target_id=order.id,
+                           action=payload.correction, reason=payload.reason.strip()))
+    db.commit()
+    return {"id": order.id, "status": order.status, "payment_status": order.payment_status}
 
 
 @router.get("/admin/settings")

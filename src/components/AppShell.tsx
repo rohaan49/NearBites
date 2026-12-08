@@ -3,6 +3,7 @@ import { Link, useRouterState, useNavigate } from "@tanstack/react-router";
 import { Home, Search, ShoppingBag, ClipboardList, User, BarChart3, BookOpen, CalendarDays } from "lucide-react";
 import { useCart } from "@/lib/cart";
 import { useAuth } from "@/lib/auth";
+import { useSellerTraining } from "@/lib/seller-training";
 import type { ReactNode } from "react";
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -21,8 +22,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     { to: "/orders", label: "Orders", icon: ClipboardList },
     { to: "/account", label: "Me", icon: User },
   ] as const;
+  const training = useSellerTraining(sellerMode);
+  const onboarding = !!training.data && !training.data.training_verified && !training.data.training_exempt_for_local_demo;
   const sellerNav = [
     { to: "/dashboard", label: "Kitchen", icon: BarChart3 },
+    ...(onboarding ? [{ to: "/seller-training", label: "Training", icon: BookOpen } as const] : []),
     { to: "/seller-meal-plans", label: "Plans", icon: CalendarDays },
     { to: "/insights", label: "Insights", icon: BarChart3 },
     { to: "/account", label: "Me", icon: User },

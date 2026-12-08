@@ -1,3 +1,4 @@
+export const MEALS_PER_DAY = 2;
 export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 export const mealInput = "mt-1 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm";
 export const mealButton = "rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50";
