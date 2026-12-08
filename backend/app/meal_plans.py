@@ -16,7 +16,7 @@ from .database import get_db
 from .delivery import validate_delivery_area
 from .models import Address, Dish, Kitchen, MealDelivery, MealPlan, MealSubscription, User, utc_now
 from .security import current_user
-from .training import local_order_test_kitchen, seller_kitchen
+from .training import seller_kitchen
 
 router = APIRouter()
 Db = Annotated[Session, Depends(get_db)]
@@ -69,7 +69,9 @@ def eligible_kitchen(db: Session, kitchen: Kitchen) -> bool:
     return (
         kitchen.status == "active" and kitchen.training_verified
         and kitchen.latitude is not None and kitchen.longitude is not None
-        and (not kitchen.owner.email.endswith("@demo.nearbites.invalid") or local_order_test_kitchen(db, kitchen))
+        # Of the demo kitchens, only the Order Test Kitchen sells meal plans, so the live demo can show a bookable plan.
+        and (not kitchen.owner.email.endswith("@demo.nearbites.invalid")
+             or kitchen.owner.email == "order-test-seller@demo.nearbites.invalid")
     )
 
 
